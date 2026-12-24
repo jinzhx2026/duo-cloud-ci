@@ -1290,3 +1290,33 @@ workflows:
       - reader/citation-proof/shelf-events.tsv
       - reader/citation-proof/turns.jsonl
       - reader/citation-proof/tests.json
+
+  phone_layout_273:
+    name: iPhone 17 - library and reading tools
+    instance_type: mac_mini_m2
+    max_build_duration: 25
+    environment:
+      xcode: "27.3"
+    scripts:
+      - name: Record categories and reading controls on one native phone display
+        script: |
+          #!/bin/bash
+          set -euo pipefail
+          test "$CM_TRIGGER_SOURCE" = api
+          test "$CM_PULL_REQUEST" = false
+          test "$CM_BRANCH" = main
+          test "$(git rev-parse HEAD)" = "$CM_COMMIT"
+          rev=ec204976edf43c8816bbc4d53e4ec38249575568
+          git init -q phone-source
+          cd phone-source
+          GIT_TERMINAL_PROMPT=0 git -c credential.helper= fetch --depth=1 --no-tags https://github.com/jinzhx2026/duo-reader.git "$rev"
+          git checkout -q --detach FETCH_HEAD
+          exec bash ci/verify_phone_layout.sh "$rev"
+    artifacts:
+      - phone-source/citation-proof/*.mp4
+      - phone-source/citation-proof/*.json
+      - phone-source/citation-proof/*.jsonl
+      - phone-source/citation-proof/*.log
+      - phone-source/citation-proof/*.txt
+      - phone-source/citation-proof/*.tsv
+      - phone-source/citation-proof/*.zip
