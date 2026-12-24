@@ -1336,7 +1336,7 @@ workflows:
           test "$CM_PULL_REQUEST" = false
           test "$CM_BRANCH" = main
           test "$(git rev-parse HEAD)" = "$CM_COMMIT"
-          rev=88bb9f9fed9646ec1f13efd9932bf4832b12b908
+          rev=9e741a0e44d7b2d2781037dcbbbb1d91986f46f7
           git init -q reader
           cd reader
           GIT_TERMINAL_PROMPT=0 git -c credential.helper= fetch --depth=1 --no-tags https://github.com/jinzhx2026/duo-reader.git "$rev"
