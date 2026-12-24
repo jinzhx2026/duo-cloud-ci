@@ -1380,3 +1380,33 @@ workflows:
       - reader/citation-proof/*.txt
       - reader/citation-proof/*.tsv
       - reader/citation-proof/Open.xcresult.zip
+
+  paper_stack_273:
+    name: Duo 27.3 - folded page stack
+    instance_type: mac_mini_m2
+    max_build_duration: 25
+    environment:
+      xcode: "27.3"
+    scripts:
+      - name: Record folded paper stack on native Duo
+        script: |
+          #!/bin/bash
+          set -euo pipefail
+          test "$CM_TRIGGER_SOURCE" = api
+          test "$CM_PULL_REQUEST" = false
+          test "$CM_BRANCH" = main
+          test "$(git rev-parse HEAD)" = "$CM_COMMIT"
+          rev=ffc81d43a5c01d33f0db01e5b9f804daaadf7a9d
+          git init -q reader
+          cd reader
+          GIT_TERMINAL_PROMPT=0 git -c credential.helper= fetch --depth=1 --no-tags https://github.com/jinzhx2026/duo-reader.git "$rev"
+          git checkout -q --detach FETCH_HEAD
+          exec bash ci/verify_natural_open.sh "$rev" stack
+    artifacts:
+      - reader/citation-proof/03-turn76.mp4
+      - reader/citation-proof/*.json
+      - reader/citation-proof/*.jsonl
+      - reader/citation-proof/*.log
+      - reader/citation-proof/*.txt
+      - reader/citation-proof/*.tsv
+      - reader/citation-proof/Open.xcresult.zip
