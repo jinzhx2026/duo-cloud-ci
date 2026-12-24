@@ -1415,7 +1415,7 @@ workflows:
   inner_first_open_273:
     name: Duo 27.3 - inner first book opening
     instance_type: mac_mini_m2
-    max_build_duration: 20
+    max_build_duration: 12
     environment:
       xcode: "27.3"
     scripts:
@@ -1427,13 +1427,14 @@ workflows:
           test "$CM_PULL_REQUEST" = false
           test "$CM_BRANCH" = main
           test "$(git rev-parse HEAD)" = "$CM_COMMIT"
-          rev=c24654f53235c3d31f069c90c78b2aa6d21fc3f5
+          rev=dd06ede6a26c89c0aeec91ac142a66d87fea939f
           git init -q reader
           cd reader
           GIT_TERMINAL_PROMPT=0 git -c credential.helper= fetch --depth=1 --no-tags https://github.com/jinzhx2026/duo-reader.git "$rev"
           git checkout -q --detach FETCH_HEAD
           exec bash ci/verify_natural_open.sh "$rev" inner
     artifacts:
+      - reader/citation-proof/13-inner-gate.mp4
       - reader/citation-proof/13-inner-book.mp4
       - reader/citation-proof/*.json
       - reader/citation-proof/*.jsonl
