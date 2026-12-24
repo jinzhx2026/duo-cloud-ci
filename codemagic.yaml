@@ -140,7 +140,7 @@ workflows:
           test "$CM_BRANCH" = main
           test "$(git rev-parse HEAD)" = "$CM_COMMIT"
 
-          rev=e624d4dc3b324c9391f88473a9ef98541ba31d1d
+          rev=3dbd1c628ab4dd1e5eaf792698ba0e666f7af0e5
           git init -q reader
           cd reader
           GIT_TERMINAL_PROMPT=0 git -c credential.helper= fetch --depth=1 --no-tags \
