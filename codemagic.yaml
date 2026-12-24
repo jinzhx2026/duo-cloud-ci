@@ -122,3 +122,168 @@ workflows:
       - reader/citation-proof/shelf-events.tsv
       - reader/citation-proof/turns.jsonl
       - reader/citation-proof/tests.json
+
+  unfold:
+    name: Duo 27.3 - unfold page two from the shelf
+    instance_type: mac_mini_m2
+    max_build_duration: 25
+    environment:
+      xcode: "27.3"
+    scripts:
+      - name: Check both displays across one native unfold
+        script: |
+          #!/bin/bash
+          set -euo pipefail
+
+          test "$CM_TRIGGER_SOURCE" = api
+          test "$CM_PULL_REQUEST" = false
+          test "$CM_BRANCH" = main
+          test "$(git rev-parse HEAD)" = "$CM_COMMIT"
+
+          rev=e624d4dc3b324c9391f88473a9ef98541ba31d1d
+          git init -q reader
+          cd reader
+          GIT_TERMINAL_PROMPT=0 git -c credential.helper= fetch --depth=1 --no-tags \
+            https://github.com/jinzhx2026/duo-reader.git "$rev"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$rev"
+
+          mkdir citation-proof
+          echo "$CM_COMMIT $rev" > citation-proof/source.txt
+
+          xcodebuild -version | tee citation-proof/toolchain.txt
+          grep -Fx 'Xcode 27.3' citation-proof/toolchain.txt
+          grep -Fx 'Build version 27C47' citation-proof/toolchain.txt
+          sdk=$(xcrun --sdk iphonesimulator --show-sdk-version)
+          echo "Simulator SDK $sdk" >> citation-proof/toolchain.txt
+          test "$sdk" = 27.3
+
+          if ! xcrun --sdk iphonesimulator metal --version; then
+            xcodebuild -downloadComponent MetalToolchain
+          fi
+          for attempt in 1 2 3 4 5 6; do
+            if xcrun --no-cache --sdk iphonesimulator metal --version &&
+               xcrun --sdk iphonesimulator metal --version; then
+              break
+            fi
+            if [ "$attempt" -eq 6 ]; then
+              echo "Metal still unavailable after registration wait" >&2
+              exit 1
+            fi
+            sleep 5
+          done
+
+          command -v xcodegen || HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
+          xcodegen generate
+
+          DUO_UDID=$(xcrun simctl create Shelf \
+            com.apple.CoreSimulator.SimDeviceType.iPhone-Duo \
+            com.apple.CoreSimulator.SimRuntime.iOS-27-3)
+          export DUO_UDID
+          xcrun simctl bootstatus "$DUO_UDID" -b
+          test "$(xcrun simctl getenv "$DUO_UDID" SIMULATOR_RUNTIME_VERSION)" = 27.3
+          test "$(xcrun simctl getenv "$DUO_UDID" SIMULATOR_MODEL_IDENTIFIER)" = iPhone19,4
+          xcrun simctl list devices booted -j > citation-proof/booted.json
+          python3 -B - <<'PY'
+          import json, os
+          runtime = "com.apple.CoreSimulator.SimRuntime.iOS-27-3"
+          with open("citation-proof/booted.json") as stream:
+              devices = json.load(stream)["devices"].get(runtime, [])
+          if not any(d["udid"] == os.environ["DUO_UDID"] and d["state"] == "Booted"
+                     and d["deviceTypeIdentifier"] == "com.apple.CoreSimulator.SimDeviceType.iPhone-Duo"
+                     for d in devices):
+              raise SystemExit("Expected the freshly created iPhone Duo on iOS 27.3")
+          PY
+
+          opts=(-project DuoReader.xcodeproj -scheme DuoReader -configuration Debug
+            -derivedDataPath build -destination "platform=iOS Simulator,id=$DUO_UDID"
+            CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=-)
+
+          out=citation-proof
+          bundle=Unfold.xcresult
+          finish() {
+            status=$?
+            trap - EXIT
+            set +e
+            echo "$status" > "$out/exit.txt"
+            if [ "$status" -ne 0 ] && [ -d "$bundle" ]; then
+              ditto -c -k --keepParent "$bundle" "$out/Unfold.xcresult.zip"
+            fi
+            exit "$status"
+          }
+          trap finish EXIT
+
+          xcodebuild build-for-testing -quiet "${opts[@]}" \
+            IPHONEOS_DEPLOYMENT_TARGET=27.3 DUO_HINGE_FLAG="HAS_XCUI_HINGE SHELF76" \
+            2>&1 | tee "$out/build.log"
+          shopt -s nullglob
+          plans=(build/Build/Products/*.xctestrun)
+          if [ "${#plans[@]}" -ne 1 ]; then
+            echo "Expected exactly one xctestrun plan" >&2
+            exit 1
+          fi
+          echo "${plans[0]}" > "$out/plan.txt"
+          set +e
+          python3 -B ci/record_shelf76.py xcodebuild test-without-building \
+            -xctestrun "${plans[0]}" -destination "platform=iOS Simulator,id=$DUO_UDID" \
+            -parallel-testing-enabled NO -resultBundlePath "$bundle" \
+            -only-testing:DuoReaderUITests/ShelfAtlasTests/testShelfUnfoldPage2 \
+            2>&1 | tee "$out/test.log"
+          rc=$?
+          echo "$rc" > "$out/recorder-exit.txt"
+          grep 'UNFOLD ' "$out/test.log" > "$out/unfold.txt"
+          xcrun xcresulttool get test-results summary --path "$bundle" > "$out/tests.json"
+          if data=$(xcrun simctl get_app_container "$DUO_UDID" com.jin.duoreader data); then
+            for name in shelf-events.tsv turns.jsonl; do
+              cp "$data/tmp/$name" "$out/" || echo "$name unavailable" >> "$out/missing.txt"
+            done
+          else
+            echo "App container unavailable" >> "$out/missing.txt"
+          fi
+          for name in 07-cover.mp4 07-inner.mp4; do
+            if [ -s "$out/$name" ]; then
+              (cd "$out" && shasum -a 256 "$name") >> "$out/SHA256SUMS.txt"
+            else
+              echo "$name unavailable" >> "$out/missing.txt"
+            fi
+          done
+          set -e
+          if [ "$rc" -ne 0 ]; then exit "$rc"; fi
+          test -s "$out/displays.txt"
+          test -s "$out/turns.jsonl"
+          test -s "$out/SHA256SUMS.txt"
+          python3 -B - <<'PY'
+          from pathlib import Path
+          import json, re
+          out = Path("citation-proof")
+          tests = json.loads((out / "tests.json").read_text())
+          if tests.get("passedTests") != 1 or tests.get("totalTestCount") != 1:
+              raise SystemExit("Expected exactly one passed test")
+          rows = [s.split("\t") for s in (out / "shelf-events.tsv").read_text().splitlines()]
+          if len({int(r[0]) for r in rows}) != 1 or not any(r[3] == "reading" for r in rows):
+              raise SystemExit("Missing single-process reading evidence")
+          events = [json.loads(s) for s in (out / "clips.jsonl").read_text().splitlines()]
+          recorded = {e["clip"] + ".mp4": e["sha256"] for e in events if e["phase"] == "original"}
+          hashes = {name: digest for digest, name in
+                    (s.split() for s in (out / "SHA256SUMS.txt").read_text().splitlines())}
+          if set(hashes) != {"07-cover.mp4", "07-inner.mp4"} or recorded != hashes:
+              raise SystemExit("Missing or mismatched original recordings")
+          markers = re.findall(r"UNFOLD (cover|request|returned|inner) (\d+\.\d+)",
+                               (out / "unfold.txt").read_text())
+          if [m[0] for m in markers] != ["cover", "request", "returned", "inner"]:
+              raise SystemExit("Missing or duplicate UNFOLD markers")
+          times = [float(m[1]) for m in markers]
+          if times != sorted(times):
+              raise SystemExit("UNFOLD marker order changed")
+          print("Recorded one action. Review original pixels and PTS on both displays.")
+          PY
+
+    artifacts:
+      - reader/citation-proof/07-cover.mp4
+      - reader/citation-proof/07-inner.mp4
+      - reader/citation-proof/*.txt
+      - reader/citation-proof/*.log
+      - reader/citation-proof/*.json
+      - reader/citation-proof/*.jsonl
+      - reader/citation-proof/shelf-events.tsv
+      - reader/citation-proof/Unfold.xcresult.zip
