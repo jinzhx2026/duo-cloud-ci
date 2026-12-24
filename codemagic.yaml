@@ -1320,3 +1320,33 @@ workflows:
       - phone-source/citation-proof/*.txt
       - phone-source/citation-proof/*.tsv
       - phone-source/citation-proof/*.zip
+
+  natural_open_273:
+    name: Duo 27.3 - natural shelf opening
+    instance_type: mac_mini_m2
+    max_build_duration: 25
+    environment:
+      xcode: "27.3"
+    scripts:
+      - name: Record native Duo shelf extraction, cover and paper
+        script: |
+          #!/bin/bash
+          set -euo pipefail
+          test "$CM_TRIGGER_SOURCE" = api
+          test "$CM_PULL_REQUEST" = false
+          test "$CM_BRANCH" = main
+          test "$(git rev-parse HEAD)" = "$CM_COMMIT"
+          rev=a9204e781be40d8e8997c0f7a2a35943f30065e5
+          git init -q reader
+          cd reader
+          GIT_TERMINAL_PROMPT=0 git -c credential.helper= fetch --depth=1 --no-tags https://github.com/jinzhx2026/duo-reader.git "$rev"
+          git checkout -q --detach FETCH_HEAD
+          exec bash ci/verify_natural_open.sh "$rev"
+    artifacts:
+      - reader/citation-proof/02-book.mp4
+      - reader/citation-proof/*.json
+      - reader/citation-proof/*.jsonl
+      - reader/citation-proof/*.log
+      - reader/citation-proof/*.txt
+      - reader/citation-proof/*.tsv
+      - reader/citation-proof/Open.xcresult.zip
