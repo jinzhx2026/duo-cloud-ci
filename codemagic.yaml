@@ -1161,13 +1161,13 @@ workflows:
       - reader/citation-proof/Atlas.xcresult.zip
 
   shelf_ribbon_material:
-    name: Duo 27.3 - shelf ribbon material diagnostic
+    name: Duo 27.3 - default shelf ribbon material
     instance_type: mac_mini_m2
     max_build_duration: 25
     environment:
       xcode: "27.3"
     scripts:
-      - name: Compare unlit sample book and ribbon in the same shelf slot
+      - name: Verify the default shelf ribbon finish in the same slot
         script: |
           #!/bin/bash
           set -euo pipefail
@@ -1177,7 +1177,7 @@ workflows:
           test "$CM_BRANCH" = main
           test "$(git rev-parse HEAD)" = "$CM_COMMIT"
 
-          rev=cd7891250204707c3de2e518a872c8ab28b162af
+          rev=6b63993301ab6b678995d039f0e8cb7f491a7c1f
           git init -q reader
           cd reader
           GIT_TERMINAL_PROMPT=0 git -c credential.helper= fetch --depth=1 --no-tags \
@@ -1247,6 +1247,7 @@ workflows:
           (collect)
 
           cd citation-proof
+          grep -Eq 'ribbon-material source=default$' ribbon-seat.tsv
           test -s turns.jsonl
           python3 -B - <<'PY'
           import json, pathlib, hashlib
