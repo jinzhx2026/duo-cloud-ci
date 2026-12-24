@@ -1410,3 +1410,34 @@ workflows:
       - reader/citation-proof/*.txt
       - reader/citation-proof/*.tsv
       - reader/citation-proof/Open.xcresult.zip
+
+
+  inner_first_open_273:
+    name: Duo 27.3 - inner first book opening
+    instance_type: mac_mini_m2
+    max_build_duration: 25
+    environment:
+      xcode: "27.3"
+    scripts:
+      - name: Record first book opening on the native Duo inner panel
+        script: |
+          #!/bin/bash
+          set -euo pipefail
+          test "$CM_TRIGGER_SOURCE" = api
+          test "$CM_PULL_REQUEST" = false
+          test "$CM_BRANCH" = main
+          test "$(git rev-parse HEAD)" = "$CM_COMMIT"
+          rev=c24654f53235c3d31f069c90c78b2aa6d21fc3f5
+          git init -q reader
+          cd reader
+          GIT_TERMINAL_PROMPT=0 git -c credential.helper= fetch --depth=1 --no-tags https://github.com/jinzhx2026/duo-reader.git "$rev"
+          git checkout -q --detach FETCH_HEAD
+          exec bash ci/verify_natural_open.sh "$rev" inner
+    artifacts:
+      - reader/citation-proof/13-inner-book.mp4
+      - reader/citation-proof/*.json
+      - reader/citation-proof/*.jsonl
+      - reader/citation-proof/*.log
+      - reader/citation-proof/*.txt
+      - reader/citation-proof/*.tsv
+      - reader/citation-proof/Open.xcresult.zip
