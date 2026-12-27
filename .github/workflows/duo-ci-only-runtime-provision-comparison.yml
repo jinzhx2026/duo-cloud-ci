@@ -1,0 +1,64 @@
+name: Duo current xcode-27 missing-only official provision
+on:
+  push:
+    branches: [codex/duo-provision-273-ci]
+    paths: [.github/workflows/duo-ci-only-runtime-provision-comparison.yml]
+permissions:
+  contents: read
+concurrency:
+  group: duo-d09-root-273
+  cancel-in-progress: false
+jobs:
+  observe:
+    if: >-
+      github.repository == 'jinzhx2026/duo-cloud-ci' && github.event.repository.private == false &&
+      github.ref == 'refs/heads/codex/duo-provision-273-ci' && github.run_attempt == '1' && github.event.created == false &&
+      github.event.before == 'fa50074e450b185bd11b9815d7d6013d67c634c4' && github.event.head_commit.message == 'Compare standard Mac allocation in CI-only repository with exact Duo provision [duo-ci-only-runtime-provision-comparison]'
+    runs-on: xcode-27
+    timeout-minutes: 12
+    steps:
+      - name: Verify exact source and provision only on known absence
+        shell: bash
+        run: |
+          set +x
+          set -euo pipefail
+          umask 077
+          exec 3>&1
+          exec >/dev/null 2>&1
+          phase=setup
+          trap 'printf "DUO_IMAGE %s=blocked\n" "$phase" >&3' ERR
+          [[ "$GITHUB_SHA" =~ ^[a-f0-9]{40}$ ]]
+          test -z "${RUNNER_DEBUG:-}"
+          tmp=$(mktemp -d "${RUNNER_TEMP:?}/duo-image-readonly.XXXXXXXX")
+          trap 'cd /; rm -rf -- "$tmp"' EXIT
+          cd "$tmp"; git init -q repo; cd repo
+          export GIT_TERMINAL_PROMPT=0 GIT_NO_REPLACE_OBJECTS=1
+          git -c credential.helper= fetch -q --no-tags https://github.com/jinzhx2026/duo-cloud-ci.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git show -s --format=%P HEAD)" = 'fa50074e450b185bd11b9815d7d6013d67c634c4'
+          test "$(git show -s --format=%B HEAD)" = 'Compare standard Mac allocation in CI-only repository with exact Duo provision [duo-ci-only-runtime-provision-comparison]'
+          test "$(git diff --no-renames --name-status 'fa50074e450b185bd11b9815d7d6013d67c634c4' HEAD)" = "$(printf 'A\t%s' '.github/workflows/duo-ci-only-runtime-provision-comparison.yml')"
+          test "$(git ls-tree HEAD -- '.github/workflows/duo-ci-only-runtime-provision-comparison.yml' | cut -d' ' -f1)" = 100644
+          test "$(git rev-parse --is-shallow-repository)" = false
+          test "$(git rev-list --count HEAD)" = 28
+          test "$(git rev-parse HEAD^^)" = 'd90581c308ebf6c67da1af800c204a02cf984f0d'
+          test "$(git rev-parse d90581c308ebf6c67da1af800c204a02cf984f0d^{tree})" = '8d38fbd010b70997e9bc73be2460ca671446af5a'
+          git diff --quiet 'd90581c308ebf6c67da1af800c204a02cf984f0d' HEAD -- codemagic.yaml
+          ! grep -Eq '^[[:space:]]*(triggering|events|branch_patterns|cancel_previous_builds):' codemagic.yaml
+          git ls-tree -r HEAD -- ci/duo-current-image-official-provision-draft | cmp - <(git ls-tree -r fa50074e450b185bd11b9815d7d6013d67c634c4 -- ci/duo-current-image-official-provision-draft)
+          cat > ../pins <<'PINS'
+          a7203ea9ade5ce62f8a5098deaf62e666d25ed941a5595901660ffb370c159a3  ci/duo-current-image-official-provision-draft/README.md
+          34d37f0a5eec4165a33c1fc120ddf8de46bb9b964b0028f3a1a68e990db2ea4e  ci/duo-current-image-official-provision-draft/provision.py
+          52cf50edfeef7a0c5d91f5a77ac735410dc9d8de6c2c1e2e1c345249adcaa154  ci/duo-current-image-official-provision-draft/test_provision.py
+          c26b2ed73017d2ed7375072eda29cd65a48d947d3bb46dba574f955fa1fa3141  ci/duo-current-image-official-provision-draft/reconnaissance.py
+          fecdaac185488f6f48977443529e842ed917baf099ee813933e166dd610bcb01  ci/duo-current-image-official-provision-draft/readiness.py
+          PINS
+          shasum -a 256 -c ../pins
+          (cd ci/duo-current-image-official-provision-draft; python3 -B -m unittest -q)
+          test -z "$(git status --short --untracked-files=all)"
+          printf 'DUO_IMAGE source-preflight=pass\n' >&3
+          phase=observer
+          rc=0
+          python3 -I -B ci/duo-current-image-official-provision-draft/provision.py --official-missing-only >&3 || rc=$?
+          exit "$rc"
