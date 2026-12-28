@@ -1,0 +1,23 @@
+WORKFLOW="Duo M2 Xcode directory metadata only"
+BRANCH="codex/codemagic-m2-path-observer-273"
+
+def codemagic_scope(e,system,machine,uid,*,project_sha,exact_commit):
+    # Binding values are deliberately required, not defaulted or mutable account settings.
+    if (type(project_sha) is not str or re.fullmatch(r"[a-f0-9]{64}",project_sha) is None
+        or type(exact_commit) is not str or re.fullmatch(r"[a-f0-9]{40}",exact_commit) is None
+        or uid==0 or system!="Darwin" or machine!="arm64" or e.get("CI")!="true"
+        or e.get("CM_BRANCH")!=BRANCH or e.get("CM_WORKFLOW_NAME")!=WORKFLOW
+        or e.get("CM_COMMIT")!=exact_commit or e.get("CM_PULL_REQUEST_NUMBER")):
+        return False
+    project=e.get("CM_PROJECT_ID","")
+    if type(project) is not str or not 1<=len(project)<=128 or not project.isascii():
+        return False
+    return hashlib.sha256(project.encode("ascii")).hexdigest()==project_sha
+
+def observe_once(*,project_sha,exact_commit):
+    # No call at import, no defaults, CLI or workflow included.
+    if not codemagic_scope(os.environ,platform.system(),platform.machine(),os.getuid(),
+                           project_sha=project_sha,exact_commit=exact_commit):
+        return ("CODEMAGIC-XCODE-DIR-HOST-HOLD",1)
+    outcome=walk()
+    return ("CODEMAGIC-"+outcome,0)
