@@ -1,0 +1,96 @@
+name: Duo isolated Linux Swift lamp turn acknowledgment
+on:
+  push:
+    branches:
+      - codex/duo-provision-273-ci
+    paths:
+      - .github/workflows/duo-isolated-swift-lamp-turn-ack.yml
+permissions: {}
+jobs:
+  lamp-turn-ack:
+    if: >
+      github.repository == 'jinzhx2026/duo-cloud-ci' && github.event.repository.private == false &&
+      github.ref == 'refs/heads/codex/duo-provision-273-ci' && github.run_attempt == '1' &&
+      github.event.created == false && github.event.deleted == false && github.event.forced == false &&
+      github.event.before == 'a70f6c5df5b7317162ee55a9684388db407d94ce' && github.event.head_commit.message == 'Run isolated Swift lamp turn acknowledgment fixture'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Prepare exact inputs and run one isolated Swift binary
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          unset GH_TOKEN GITHUB_TOKEN || :
+          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+          stage=ENV_HOST
+          work=$(mktemp -d)
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_SWIFT stage=%s result=FAIL\n" "$stage"; fi; rm -rf -- "$work"; exit "$rc"' EXIT
+          cd "$work"
+          for tool in git python3 timeout docker; do
+            command -v "$tool" >/dev/null || { printf 'DUO_SWIFT host_tool_missing=%s\n' "$tool"; exit 1; }
+          done
+          test "$(uname -m)" = x86_64
+          printf 'DUO_SWIFT stage=ENV_HOST result=PASS\n'
+          stage=FETCH
+          git init -q source
+          timeout 120s git -C source -c credential.helper= fetch -q --no-tags --depth=1 https://github.com/jinzhx2026/duo-reader.git 5231e60ac9322f795ac54e566dfb10e7acf064d0 b0a0385b59f49f21a5b5cb6e4ca7fd9bf41c959d > fetch.log 2>&1
+          stage=PIN
+          timeout 50s python3 - > pin.log 2>&1 <<'PY'
+          from pathlib import Path, PurePosixPath
+          import subprocess
+          pkg='5231e60ac9322f795ac54e566dfb10e7acf064d0'; base='b0a0385b59f49f21a5b5cb6e4ca7fd9bf41c959d'
+          def git(*a):
+              return subprocess.check_output(['git','-C','source',*a])
+          for commit in (pkg,base):
+              assert git('rev-parse',commit+'^{commit}').decode().strip()==commit
+          for commit,folder,items in (
+              (pkg,'packages',{"ci/c-lamp-turn-ack-pure-draft/prepare.py":"fc8fd41dbbdf2a47fff98c738923efbe20cbb402","ci/c-lamp-turn-ack-pure-draft/LampTurnAckChecks.swift.in":"3163fc5ba78da433cafc62bf09ec917a781a2b7f"}),
+              (base,'frozen',{"DuoReader/ReadingLamp.swift":"015de513341eae3f961145cc8839bcb8fd7eee27","DuoReader/LampText.swift":"d21dc5115718a258a48e4c1dd0042a0b2a1669ea","DuoReader/ReaderScreen.swift":"407216f2160bffe7c68f966f095d2d1c977b1992","DuoReader/PersonalShelf.swift":"ad378abbd5e015fba5a144a9e52a29a7a9bcb516","ci/c-audio-intent-joint-draft/recipe.json":"ea3792e31c63f671125352409f5394d8b7fd3e83","ci/audio-session-intent-draft/listening-intent.patch":"ad3a3857e2396d28f564d110f4a5c4eef16a7947","ci/audio-terminal-exact-inert/ReadingLamp.swift.patch":"c19ad6abe5f4fe5835829da9a5f51abc8bfc4ea1","ci/c-completed-settings-draft/completed-settings.patch":"91cc31ead5c35112ff148bce2fb0d171fc860fe0","ci/lamp-turn-ack-draft/recipe.json":"7ec316b37982135f1afb3131fc3ec71203f09221","ci/e01-final-available-dependency-draft/manifest.json":"105db0468f8abc57fbdf2b27a6072df788eeec96","ci/e07-audio-typed-delta-draft/manifest.json":"179d8a2f2d4cc80d60ce7a66d3747f5b6707b65b","ci/a06-auto-flow-points-draft/recipe.json":"302ba027d223c9798f286d6ac51a3f249c8f0324","ci/owned-text-writer-wrapper-draft/recipe.json":"40dd7e7be966f562e136f4f21778129b120b0a81","ci/owned-reader-note-typed-draft/recipe.json":"ec698d56f6ab064eff8a4d0a4081955183247297","ci/owned-text-historical-preview-draft/recipe.json":"91ea496af0ae41c422b591e5292b6bd9734db03b"})):
+              for path,want in items.items():
+                  pp=PurePosixPath(path)
+                  assert pp.as_posix()==path and not pp.is_absolute() and '..' not in pp.parts
+                  obj=commit+':'+path
+                  assert git('rev-parse',obj).decode().strip()==want
+                  assert git('cat-file','-t',want).strip()==b'blob'
+                  out=Path(folder)/path
+                  out.parent.mkdir(parents=True,exist_ok=True)
+                  out.write_bytes(git('show',obj))
+          PY
+          printf 'DUO_SWIFT stage=PIN result=PASS\n'
+          stage=SOURCE_PREP
+          timeout 40s python3 -I -B packages/ci/c-lamp-turn-ack-pure-draft/prepare.py "$PWD/frozen" "$PWD/ack" > ack-prep.log 2>&1
+          test "$(find ack -maxdepth 1 -type f | wc -l)" -eq 3
+          printf 'DUO_SWIFT stage=SOURCE_PREP result=PASS c_ack_files=3\n'
+          stage=IMAGE_FETCH
+          image='docker.io/library/swift@sha256:dea1cda968f50709f8a40d68efc84248c2402a12ec03bf2b0ca76cbafc939a39'
+          timeout 120s docker pull "$image" > image.log 2>&1
+          printf 'DUO_SWIFT stage=IMAGE_FETCH result=PASS\n'
+          stage=BINARIES
+          run_check() {
+            local name="$1" src="$2" expect="$3"; shift 3
+            timeout 135s docker run --rm -i --pull=never --network=none --read-only --cap-drop=ALL \
+              --security-opt=no-new-privileges --user "$(id -u):$(id -g)" \
+              --tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777,size=512m \
+              --mount "type=bind,src=$PWD/$src,dst=/fixtures,readonly" --workdir /fixtures \
+              -e HOME=/tmp -e CLANG_MODULE_CACHE_PATH=/tmp/module-cache "$image" /bin/bash -se -- "$name" "$expect" "$@" <<'SWIFT'
+          set -euo pipefail
+          name="$1"; expect="$2"; shift 2
+          test "$(uname -m)" = x86_64
+          swiftc --version > /tmp/toolchain
+          grep -Eq 'Swift version 6\.4\.3([[:space:]]|$)' /tmp/toolchain
+          grep -Eq '^Target: x86_64-.*linux' /tmp/toolchain
+          printf 'DUO_SWIFT stage=%s_SWIFT_VERSION swift=6.4.3 platform=linux-x86_64 result=PASS\n' "$name"
+          if ! timeout 95s swiftc -swift-version 5 -parse-as-library -module-cache-path /tmp/module-cache "$@" -o /tmp/check > /tmp/compile.log 2>&1; then
+            printf 'DUO_SWIFT stage=%s_COMPILE result=FAIL\n' "$name"
+            exit 1
+          fi
+          printf 'DUO_SWIFT stage=%s_COMPILE result=PASS\n' "$name"
+          if ! timeout 25s /tmp/check > /tmp/fixture.log 2>&1 || [ "$(cat /tmp/fixture.log)" != "$expect" ]; then
+            printf 'DUO_SWIFT stage=%s_FIXTURE result=FAIL\n' "$name"
+            exit 1
+          fi
+          printf 'DUO_SWIFT stage=%s_FIXTURE result=PASS scope=FOUNDATION_ONLY\n' "$name"
+          SWIFT
+          }
+          run_check LAMP_ACK ack 'LAMP_TURN_ACK_PURE_ASSERTIONS_OK 25' LampText.swift ListeningIntent.swift LampTurnAckChecks.swift
