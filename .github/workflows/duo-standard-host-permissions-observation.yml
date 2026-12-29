@@ -13,7 +13,7 @@ jobs:
       github.repository == 'jinzhx2026/duo-cloud-ci' && github.event.repository.private == false &&
       github.ref == 'refs/heads/codex/duo-provision-273-ci' && github.run_attempt == '1' &&
       github.event.created == false && github.event.deleted == false && github.event.forced == false &&
-      github.event.before == 'ffe1217aaf68ace5c008dcfd317bff601aaa718f' && github.event.head_commit.message == 'Observe standard Mac job permissions without running Xcode'
+      github.event.before == '22b5fbbf4f61afefccefcb7912a4b867e79140ae' && github.event.head_commit.message == 'Replace the unallocated free Mac permissions observation'
     runs-on: xcode-27
     timeout-minutes: 3
     steps:
