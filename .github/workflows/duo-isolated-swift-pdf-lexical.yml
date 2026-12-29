@@ -12,11 +12,9 @@ jobs:
       github.repository == 'jinzhx2026/duo-cloud-ci' && github.event.repository.private == false &&
       github.ref == 'refs/heads/codex/duo-provision-273-ci' && github.run_attempt == '1' &&
       github.event.created == false && github.event.deleted == false && github.event.forced == false &&
-      github.event.before == 'f42750b712439040a14e9087101b3f9ee23e397d' && github.event.head_commit.message == 'Run isolated official Linux Swift PDF lexical fixtures'
+      github.event.before == '260ac577f0c021417b3bed9c9d00d18d90ae9d3d' && github.event.head_commit.message == 'Separate hosted preparation from isolated Linux Swift compilation'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    container:
-      image: docker.io/library/swift@sha256:dea1cda968f50709f8a40d68efc84248c2402a12ec03bf2b0ca76cbafc939a39
     steps:
       - name: Verify and execute the frozen synthetic lexical fixtures
         shell: bash
@@ -25,16 +23,15 @@ jobs:
           umask 077
           unset GH_TOKEN GITHUB_TOKEN || :
           export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
-          stage=ENV
+          stage=ENV_HOST
           work=$(mktemp -d)
           trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_SWIFT stage=%s result=FAIL\n" "$stage"; fi; rm -rf -- "$work"; exit "$rc"' EXIT
           cd "$work"
-          for tool in git python3 timeout swiftc; do command -v "$tool" >/dev/null; done
+          for tool in git python3 timeout docker; do
+            command -v "$tool" >/dev/null || { printf 'DUO_SWIFT host_tool_missing=%s\n' "$tool"; exit 1; }
+          done
           test "$(uname -m)" = x86_64
-          swiftc --version > toolchain
-          grep -Eq 'Swift version 6\.4\.3([[:space:]]|$)' toolchain
-          grep -Eq '^Target: x86_64-.*linux' toolchain
-          printf 'DUO_SWIFT stage=ENV swift=6.4.3 platform=linux-x86_64 result=PASS\n'
+          printf 'DUO_SWIFT stage=ENV_HOST result=PASS\n'
           stage=FETCH
           git init -q source
           timeout 180s git -C source -c credential.helper= fetch -q --no-tags --depth=1 https://github.com/jinzhx2026/duo-reader.git 246c89d2a535c27227cc79198ba875e0a26b7452 afad66d22a568a67947a7e8d8e61f9b677cfb795 > fetch.log 2>&1
@@ -85,10 +82,31 @@ jobs:
           Path('StrictReadingRecordJSON.swift').write_bytes(output)
           PY
           printf 'DUO_SWIFT stage=SOURCE result=PASS\n'
+          stage=IMAGE_FETCH
+          image='docker.io/library/swift@sha256:dea1cda968f50709f8a40d68efc84248c2402a12ec03bf2b0ca76cbafc939a39'
+          timeout 180s docker pull "$image" > image.log 2>&1
+          printf 'DUO_SWIFT stage=IMAGE_FETCH result=PASS\n'
+          stage=ISOLATED_SWIFT
+          timeout 175s docker run --rm -i --pull=never --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges --user "$(id -u):$(id -g)" \
+            --tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777,size=512m \
+            --mount "type=bind,src=$PWD,dst=/fixtures,readonly" --workdir /fixtures \
+            -e HOME=/tmp -e CLANG_MODULE_CACHE_PATH=/tmp/module-cache "$image" /bin/bash -se <<'SWIFT'
+          set -euo pipefail
+          stage=ENV_CONTAINER
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_SWIFT stage=%s result=FAIL\n" "$stage"; fi; exit "$rc"' EXIT
+          test "$(uname -m)" = x86_64
+          command -v swiftc >/dev/null || { printf 'DUO_SWIFT swiftc=NOT_FOUND\n'; exit 1; }
+          stage=SWIFT_VERSION
+          swiftc --version > /tmp/toolchain
+          grep -Eq 'Swift version 6\.4\.3([[:space:]]|$)' /tmp/toolchain
+          grep -Eq '^Target: x86_64-.*linux' /tmp/toolchain
+          printf 'DUO_SWIFT stage=SWIFT_VERSION swift=6.4.3 platform=linux-x86_64 result=PASS\n'
           stage=COMPILE
-          timeout 120s swiftc -swift-version 5 -parse-as-library DuoReader/ReadingWindow.swift DuoReader/ReaderLayout.swift DuoReader/ReadingRecord.swift StrictReadingRecordJSON.swift ci/pdf-anchor-lexical-admission-draft/PDFAnchorLexicalFixtures.swift -o lexical-fixture > compile.log 2>&1
+          timeout 120s swiftc -swift-version 5 -parse-as-library DuoReader/ReadingWindow.swift DuoReader/ReaderLayout.swift DuoReader/ReadingRecord.swift StrictReadingRecordJSON.swift ci/pdf-anchor-lexical-admission-draft/PDFAnchorLexicalFixtures.swift -o /tmp/lexical-fixture > /tmp/compile.log 2>&1
           printf 'DUO_SWIFT stage=COMPILE result=PASS\n'
           stage=FIXTURE
-          timeout 25s ./lexical-fixture > fixture.log 2>&1
-          test "$(cat fixture.log)" = '30 strict PDF lexical fixtures passed; no actual app/PDFKit/UserDefaults'
+          timeout 25s /tmp/lexical-fixture > /tmp/fixture.log 2>&1
+          test "$(cat /tmp/fixture.log)" = '30 strict PDF lexical fixtures passed; no actual app/PDFKit/UserDefaults'
           printf 'DUO_SWIFT stage=FIXTURE result=PASS count=30 scope=FOUNDATION_ONLY\n'
+          SWIFT
