@@ -1,0 +1,90 @@
+name: Duo isolated Linux Swift reading record fixtures
+on:
+  push:
+    branches:
+      - codex/duo-provision-273-ci
+    paths:
+      - .github/workflows/duo-isolated-swift-reading-record.yml
+permissions: {}
+jobs:
+  reading-record:
+    if: >
+      github.repository == 'jinzhx2026/duo-cloud-ci' && github.event.repository.private == false &&
+      github.ref == 'refs/heads/codex/duo-provision-273-ci' && github.run_attempt == '1' &&
+      github.event.created == false && github.event.deleted == false && github.event.forced == false &&
+      github.event.before == '0236fec0055b26f50ada55a395c1cdf33b0a2020' && github.event.head_commit.message == 'Run isolated official Linux Swift primary reading record fixtures'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Verify and execute the frozen synthetic primary record fixtures
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          unset GH_TOKEN GITHUB_TOKEN || :
+          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+          stage=ENV_HOST
+          work=$(mktemp -d)
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_SWIFT stage=%s result=FAIL\n" "$stage"; fi; rm -rf -- "$work"; exit "$rc"' EXIT
+          cd "$work"
+          for tool in git python3 timeout docker; do
+            command -v "$tool" >/dev/null || { printf 'DUO_SWIFT host_tool_missing=%s\n' "$tool"; exit 1; }
+          done
+          test "$(uname -m)" = x86_64
+          printf 'DUO_SWIFT stage=ENV_HOST result=PASS\n'
+          stage=FETCH
+          git init -q source
+          timeout 180s git -C source -c credential.helper= fetch -q --no-tags --depth=1 https://github.com/jinzhx2026/duo-reader.git 6e3fcbe0c6568b5fcddaf468a564ef3cb353919f > fetch.log 2>&1
+          stage=PIN
+          timeout 45s python3 - > pin.log 2>&1 <<'PY'
+          from pathlib import Path
+          import json, subprocess
+          repo='source'
+          package='6e3fcbe0c6568b5fcddaf468a564ef3cb353919f'
+          prefix='ci/e01-record-json-admission-draft/'
+          assert subprocess.check_output(['git','-C',repo,'rev-parse',package+'^{commit}']).decode().strip()==package
+          for path, blob in {
+              prefix+'StrictReadingRecordJSON.swift':'823f079f91d48458a276ccab197221f6b0c016b8',
+              prefix+'StrictReadingRecordJSONFixtures.swift':'6029930030dbb7663b5df093e163191b53df14f6',
+              prefix+'fixtures.json':'6f90b85f6aba93becd472916bda809f448482caa',
+              'DuoReader/ReadingWindow.swift':'df8464470469fd4fa812c326450d657ce5c6f25c',
+              'DuoReader/ReaderLayout.swift':'4672ad29ff316274d0978520928bb2db875239a4',
+              'DuoReader/ReadingRecord.swift':'fd912b6e91bb853492c786a1d42407eb2593cd69',
+          }.items():
+              obj=package+':'+path
+              assert subprocess.check_output(['git','-C',repo,'rev-parse',obj]).decode().strip()==blob
+              assert subprocess.check_output(['git','-C',repo,'cat-file','-t',blob]).strip()==b'blob'
+              out=Path('inputs')/path
+              out.parent.mkdir(parents=True,exist_ok=True)
+              out.write_bytes(subprocess.check_output(['git','-C',repo,'show',obj]))
+          PY
+          cd inputs
+          printf 'DUO_SWIFT stage=PIN result=PASS files=6\n'
+          stage=IMAGE_FETCH
+          image='docker.io/library/swift@sha256:dea1cda968f50709f8a40d68efc84248c2402a12ec03bf2b0ca76cbafc939a39'
+          timeout 180s docker pull "$image" > image.log 2>&1
+          printf 'DUO_SWIFT stage=IMAGE_FETCH result=PASS\n'
+          stage=ISOLATED_SWIFT
+          timeout 175s docker run --rm -i --pull=never --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges --user "$(id -u):$(id -g)" \
+            --tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777,size=512m \
+            --mount "type=bind,src=$PWD,dst=/fixtures,readonly" --workdir /fixtures \
+            -e HOME=/tmp -e CLANG_MODULE_CACHE_PATH=/tmp/module-cache "$image" /bin/bash -se <<'SWIFT'
+          set -euo pipefail
+          stage=ENV_CONTAINER
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_SWIFT stage=%s result=FAIL\n" "$stage"; fi; exit "$rc"' EXIT
+          test "$(uname -m)" = x86_64
+          command -v swiftc >/dev/null || { printf 'DUO_SWIFT swiftc=NOT_FOUND\n'; exit 1; }
+          stage=SWIFT_VERSION
+          swiftc --version > /tmp/toolchain
+          grep -Eq 'Swift version 6\.4\.3([[:space:]]|$)' /tmp/toolchain
+          grep -Eq '^Target: x86_64-.*linux' /tmp/toolchain
+          printf 'DUO_SWIFT stage=SWIFT_VERSION swift=6.4.3 platform=linux-x86_64 result=PASS\n'
+          stage=COMPILE
+          timeout 120s swiftc -swift-version 5 -parse-as-library DuoReader/ReadingWindow.swift DuoReader/ReaderLayout.swift DuoReader/ReadingRecord.swift ci/e01-record-json-admission-draft/StrictReadingRecordJSON.swift ci/e01-record-json-admission-draft/StrictReadingRecordJSONFixtures.swift -o /tmp/record-fixture > /tmp/compile.log 2>&1
+          printf 'DUO_SWIFT stage=COMPILE result=PASS\n'
+          stage=FIXTURE
+          timeout 25s /tmp/record-fixture ci/e01-record-json-admission-draft/fixtures.json > /tmp/fixture.log 2>&1
+          test "$(cat /tmp/fixture.log)" = '56 exact JSON fixtures + 1 current Codable round-trip passed'
+          printf 'DUO_SWIFT stage=FIXTURE result=PASS json=56 codable_roundtrip=1 scope=FOUNDATION_ONLY\n'
+          SWIFT
