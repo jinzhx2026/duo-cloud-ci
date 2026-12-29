@@ -13,7 +13,7 @@ jobs:
       github.repository == 'jinzhx2026/duo-cloud-ci' && github.event.repository.private == false &&
       github.ref == 'refs/heads/codex/duo-provision-273-ci' && github.run_attempt == '1' &&
       github.event.created == false && github.event.deleted == false && github.event.forced == false &&
-      github.event.before == 'b6683cb1b2f9b9f5e6a2639a62b874a94d01370d' && github.event.head_commit.message == 'Check protected Apple Swift frontend SIL generation without product'
+      github.event.before == 'c00acb92c08928f0f9c97910fde0d179b2961033' && github.event.head_commit.message == 'Retry unallocated protected Apple Swift frontend SIL generation precheck'
     runs-on: macos-26
     timeout-minutes: 2
     steps:
