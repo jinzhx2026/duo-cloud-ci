@@ -1,0 +1,47 @@
+name: Duo isolated PDF A2 recorder helper
+on:
+  push:
+    branches: [codex/duo-provision-273-ci]
+    paths: [.github/workflows/duo-isolated-pdf-a2-python.yml]
+permissions: {}
+concurrency:
+  group: duo-isolated-pdf-a2-python
+  cancel-in-progress: false
+jobs:
+  a2-helper:
+    if: >-
+      github.repository == 'jinzhx2026/duo-cloud-ci' && github.event.repository.private == false &&
+      github.ref == 'refs/heads/codex/duo-provision-273-ci' && github.run_attempt == '1' &&
+      github.event.created == false && github.event.deleted == false && github.event.forced == false &&
+      github.event.before == '57f46d71569850e338a24d094fb0bc09dda50a09' && github.event.head_commit.message == 'Execute pinned PDF A2 recorder helper tests only'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - name: Run one pinned stdlib-only recorder helper harness
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          unset GH_TOKEN GITHUB_TOKEN || :
+          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+          t=$(mktemp -d)
+          trap 'rm -rf -- "$t"' EXIT
+          cd "$t"
+          src='81199e95b9d0e06c7263f99fa3b86a4145c434f8'
+          path='ci/pdf-dual-d09-a2-original-witness-draft'
+          git init -q source
+          timeout 90s git -C source -c credential.helper= fetch -q --no-tags --depth=1 https://github.com/jinzhx2026/duo-reader.git "$src" > fetch.log 2>&1
+          test "$(git -C source rev-parse "$src^{commit}")" = "$src"
+          test "$(git -C source rev-parse "$src:$path/check_a2_helper.py")" = a825fa4a75dd90de6f1c4879321d733b008bd961
+          test "$(git -C source rev-parse "$src:$path/A2-recorder-afterimage.fixture")" = 32dd4d87a4abf7fb48a0f72ade60837f297dc5c0
+          git -C source show "$src:$path/check_a2_helper.py" > check.py
+          git -C source show "$src:$path/A2-recorder-afterimage.fixture" > recorder.fixture
+          printf 'DUO_PDF_A2 phase=PIN outcome=PASS files=2\n'
+          ver=$(python3 --version)
+          [[ "$ver" =~ ^Python\ 3\.[0-9]+\.[0-9]+$ ]]
+          printf 'DUO_PDF_A2 phase=VERSION version=%s\n' "${ver#Python }"
+          if ! out=$(timeout 25s env -i PATH=/usr/bin:/bin HOME="$t" LC_ALL=C python3 -I -B check.py recorder.fixture 2> run.err); then
+            printf 'DUO_PDF_A2 phase=FIXTURE outcome=FAIL\n'; exit 1
+          fi
+          test "$out" = 'A2 RECORDER HELPER 13/13; VISUAL REVIEW PENDING'
+          printf 'DUO_PDF_A2 phase=FIXTURE outcome=PASS checks=13 scope=PYTHON_HELPER_ONLY optical=PENDING\n'
