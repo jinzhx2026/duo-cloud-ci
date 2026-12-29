@@ -13,7 +13,7 @@ jobs:
       github.repository == 'jinzhx2026/duo-cloud-ci' && github.event.repository.private == false &&
       github.ref == 'refs/heads/codex/duo-provision-273-ci' && github.run_attempt == '1' &&
       github.event.created == false && github.event.deleted == false && github.event.forced == false &&
-      github.event.before == '3dd7551275a73962123d6ef53f731688d06f870d' && github.event.head_commit.message == 'Check fixed synthetic Mach-O object with standalone Apple Swift frontend'
+      github.event.before == 'c83b0f099fd058ceb9daa75f5b760df300065797' && github.event.head_commit.message == 'Replace unallocated standalone Swift object control on free public Mac'
     runs-on: xcode-27
     timeout-minutes: 2
     steps:
