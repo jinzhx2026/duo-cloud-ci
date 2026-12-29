@@ -1,0 +1,94 @@
+name: Duo isolated Linux Swift PDF lexical fixtures
+on:
+  push:
+    branches:
+      - codex/duo-provision-273-ci
+    paths:
+      - .github/workflows/duo-isolated-swift-pdf-lexical.yml
+permissions: {}
+jobs:
+  lexical:
+    if: >
+      github.repository == 'jinzhx2026/duo-cloud-ci' && github.event.repository.private == false &&
+      github.ref == 'refs/heads/codex/duo-provision-273-ci' && github.run_attempt == '1' &&
+      github.event.created == false && github.event.deleted == false && github.event.forced == false &&
+      github.event.before == 'f42750b712439040a14e9087101b3f9ee23e397d' && github.event.head_commit.message == 'Run isolated official Linux Swift PDF lexical fixtures'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    container:
+      image: docker.io/library/swift@sha256:dea1cda968f50709f8a40d68efc84248c2402a12ec03bf2b0ca76cbafc939a39
+    steps:
+      - name: Verify and execute the frozen synthetic lexical fixtures
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          unset GH_TOKEN GITHUB_TOKEN || :
+          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+          stage=ENV
+          work=$(mktemp -d)
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_SWIFT stage=%s result=FAIL\n" "$stage"; fi; rm -rf -- "$work"; exit "$rc"' EXIT
+          cd "$work"
+          for tool in git python3 timeout swiftc; do command -v "$tool" >/dev/null; done
+          test "$(uname -m)" = x86_64
+          swiftc --version > toolchain
+          grep -Eq 'Swift version 6\.4\.3([[:space:]]|$)' toolchain
+          grep -Eq '^Target: x86_64-.*linux' toolchain
+          printf 'DUO_SWIFT stage=ENV swift=6.4.3 platform=linux-x86_64 result=PASS\n'
+          stage=FETCH
+          git init -q source
+          timeout 180s git -C source -c credential.helper= fetch -q --no-tags --depth=1 https://github.com/jinzhx2026/duo-reader.git 246c89d2a535c27227cc79198ba875e0a26b7452 afad66d22a568a67947a7e8d8e61f9b677cfb795 > fetch.log 2>&1
+          stage=PIN
+          timeout 55s python3 - > pin.log 2>&1 <<'PY'
+          from pathlib import Path, PurePosixPath
+          import json, subprocess
+          repo='source'
+          package='246c89d2a535c27227cc79198ba875e0a26b7452'
+          frozen='afad66d22a568a67947a7e8d8e61f9b677cfb795'
+          prefix='ci/pdf-anchor-lexical-admission-draft/'
+          for c in (package,frozen):
+              assert subprocess.check_output(['git','-C',repo,'rev-parse',c+'^{commit}']).decode().strip()==c
+          def stage(commit,path,blob):
+              pp=PurePosixPath(path)
+              assert pp.as_posix()==path and not pp.is_absolute() and '..' not in pp.parts
+              obj=commit+':'+path
+              assert subprocess.check_output(['git','-C',repo,'rev-parse',obj]).decode().strip()==blob
+              assert subprocess.check_output(['git','-C',repo,'cat-file','-t',blob]).strip()==b'blob'
+              out=Path('inputs')/path
+              out.parent.mkdir(parents=True,exist_ok=True)
+              out.write_bytes(subprocess.check_output(['git','-C',repo,'show',obj]))
+          for p,h in {
+              'verify.py':'b1be9ff5c5454d1ff234c776d97b34142c810aec',
+              'recipe.json':'ae5ebce765fce7ca0a000a26a3c5b1a498d9196e',
+              'PDFAnchorLexicalFixtures.swift':'427b437a212f529c9aca30db3484a0d17ac4c154'
+          }.items():
+              stage(package,prefix+p,h)
+          recipe=json.loads((Path('inputs')/(prefix+'recipe.json')).read_bytes())
+          assert recipe['base_commit']==frozen and len(recipe['context_pins'])==11
+          for p,h in recipe['context_pins'].items():
+              stage(frozen,p,h)
+          stage(frozen,'DuoReader/ReaderLayout.swift','4672ad29ff316274d0978520928bb2db875239a4')
+          stage(frozen,'DuoReader/ReadingWindow.swift','df8464470469fd4fa812c326450d657ce5c6f25c')
+          PY
+          cd inputs
+          printf 'DUO_SWIFT stage=PIN result=PASS\n'
+          stage=SOURCE
+          timeout 45s python3 ci/pdf-anchor-lexical-admission-draft/verify.py . > source.log 2>&1
+          timeout 15s python3 - > reconstruction.log 2>&1 <<'PY'
+          from pathlib import Path
+          import runpy
+          f=runpy.run_path('ci/pdf-anchor-lexical-admission-draft/verify.py')
+          r=f['R']; spec=r['helper']
+          base=f['pinned'](Path('.'),spec['path'],spec['input_sha'])
+          output=f['replay'](base,spec).encode()
+          assert f['blob'](output)=='229c15a29f4279166b3c94d713381af28ce75b0f'
+          Path('StrictReadingRecordJSON.swift').write_bytes(output)
+          PY
+          printf 'DUO_SWIFT stage=SOURCE result=PASS\n'
+          stage=COMPILE
+          timeout 120s swiftc -swift-version 5 -parse-as-library DuoReader/ReadingWindow.swift DuoReader/ReaderLayout.swift DuoReader/ReadingRecord.swift StrictReadingRecordJSON.swift ci/pdf-anchor-lexical-admission-draft/PDFAnchorLexicalFixtures.swift -o lexical-fixture > compile.log 2>&1
+          printf 'DUO_SWIFT stage=COMPILE result=PASS\n'
+          stage=FIXTURE
+          timeout 25s ./lexical-fixture > fixture.log 2>&1
+          test "$(cat fixture.log)" = '30 strict PDF lexical fixtures passed; no actual app/PDFKit/UserDefaults'
+          printf 'DUO_SWIFT stage=FIXTURE result=PASS count=30 scope=FOUNDATION_ONLY\n'
