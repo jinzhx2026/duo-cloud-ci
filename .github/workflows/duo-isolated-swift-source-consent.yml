@@ -1,0 +1,119 @@
+name: Duo isolated Linux Swift sample source and consent fixtures
+on:
+  push:
+    branches:
+      - codex/duo-provision-273-ci
+    paths:
+      - .github/workflows/duo-isolated-swift-source-consent.yml
+permissions: {}
+jobs:
+  source-consent:
+    if: >
+      github.repository == 'jinzhx2026/duo-cloud-ci' && github.event.repository.private == false &&
+      github.ref == 'refs/heads/codex/duo-provision-273-ci' && github.run_attempt == '1' &&
+      github.event.created == false && github.event.deleted == false && github.event.forced == false &&
+      github.event.before == '36b886f23e74c4b6b9205e70f2cf5c9ccab74777' && github.event.head_commit.message == 'Run isolated Swift sample-source and consent fixtures'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Prepare exact inputs and run three independent Swift binaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          unset GH_TOKEN GITHUB_TOKEN || :
+          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+          stage=ENV_HOST
+          work=$(mktemp -d)
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_SWIFT stage=%s result=FAIL\n" "$stage"; fi; rm -rf -- "$work"; exit "$rc"' EXIT
+          cd "$work"
+          for tool in git python3 timeout docker; do
+            command -v "$tool" >/dev/null || { printf 'DUO_SWIFT host_tool_missing=%s\n' "$tool"; exit 1; }
+          done
+          test "$(uname -m)" = x86_64
+          printf 'DUO_SWIFT stage=ENV_HOST result=PASS\n'
+          stage=FETCH
+          git init -q source
+          git init -q owner
+          timeout 120s git -C source -c credential.helper= fetch -q --no-tags --depth=1 https://github.com/jinzhx2026/duo-reader.git b0d388160952fb7709cb4bf60300d8ce75cc0b27 bf05f9a64aab3e7e01c6a386205dedfa06423e66 > fetch.log 2>&1
+          timeout 60s git -C owner -c credential.helper= fetch -q --no-tags --depth=1 https://github.com/jinzhx2026/duo-cloud-ci.git 0236fec0055b26f50ada55a395c1cdf33b0a2020 > owner-fetch.log 2>&1
+          stage=PIN
+          timeout 50s python3 - > pin.log 2>&1 <<'PY'
+          from pathlib import Path, PurePosixPath
+          import json, subprocess
+          pkg='b0d388160952fb7709cb4bf60300d8ce75cc0b27'; base='bf05f9a64aab3e7e01c6a386205dedfa06423e66'; owner='0236fec0055b26f50ada55a395c1cdf33b0a2020'
+          def git(repo,*a):
+              return subprocess.check_output(['git','-C',repo,*a])
+          for r,c in (('source',pkg),('source',base),('owner',owner)):
+              assert git(r,'rev-parse',c+'^{commit}').decode().strip()==c
+          def get(repo, commit, path, want, out):
+              pp=PurePosixPath(path)
+              assert pp.as_posix()==path and not pp.is_absolute() and '..' not in pp.parts
+              obj=commit+':'+path
+              assert git(repo,'rev-parse',obj).decode().strip()==want
+              assert git(repo,'cat-file','-t',want).strip()==b'blob'
+              out.parent.mkdir(parents=True,exist_ok=True)
+              out.write_bytes(git(repo,'show',obj))
+          e02='ci/e02-sample-original-current-rebind-draft/'
+          e07='ci/e07-foundation-consent-linux-draft/'
+          for k,h in {'prepare_inputs.py':'849049e4e4df33f21920cb5688a229987a3eb1c5','recipe.json':'4a16b100adde37f6928153a74192bd8cd798512b','SampleOriginalAdmissionChecks.swift':'8a0f02b927a561bc8f5814fa8868fd76915e9d24'}.items():
+              get('source',pkg,e02+k,h,Path('p02')/k)
+          for k,h in {'prepare.py':'6df60f38e9fba6558506d0e498707023e257e593','manifest.json':'4f4bae7fbae2e5115ef395e33468a0c610141bf7'}.items():
+              get('source',pkg,e07+k,h,Path('p07')/k)
+          for k,h in {"DuoReader/KnowledgeMap.swift":"5b6ac368dc28c10bb3920a035b4a8bccd64c520d","DuoReader/ReadingRecord.swift":"fd912b6e91bb853492c786a1d42407eb2593cd69","DuoReader/LibraryTexts.swift":"a23da62f5e8fdc6b1e89899b8347fa7d6cf6dcd4","DuoReader/ReadingWindow.swift":"df8464470469fd4fa812c326450d657ce5c6f25c","DuoReader/ReaderLayout.swift":"4672ad29ff316274d0978520928bb2db875239a4","ci/e01-final-available-dependency-draft/manifest.json":"105db0468f8abc57fbdf2b27a6072df788eeec96","ci/e01-verified-atlas-graph-adapter-draft/recipe.json":"bcdb27de1e6e9223fd7aebd621ec125584251b53","ci/f05-global-focus-rerank-draft/recipe.json":"d7311789030dfda898dc854c6a1b87e984e4fbe0","ci/owned-reader-note-typed-draft/recipe.json":"ec698d56f6ab064eff8a4d0a4081955183247297","ci/test_reader.sh":"ed341a965c9cc110186039cee2589e7fc08dd74f"}.items():
+              get('source',base,k,h,Path('b02')/k)
+          m=json.loads(Path('p07/manifest.json').read_bytes())
+          assert m['base']==base
+          entries=m['patches']+[m['recipe'],m['composition']]+m['fixtures']
+          assert len(entries)==9
+          for row in entries:
+              get('source',base,row['path'],row['blob'],Path('b07')/row['path'])
+          get('owner',owner,'.github/workflows/duo-isolated-swift-pdf-lexical.yml','4f4152da65d5719b032d9396f4ca908fc2c5a20f',Path('owner-ref.yml'))
+          PY
+          printf 'DUO_SWIFT stage=PIN result=PASS\n'
+          stage=SOURCE_PREP
+          timeout 35s python3 -I -B p02/prepare_inputs.py b02 p02 --stage stage02 > prep02.log 2>&1
+          timeout 35s python3 -I -B p07/prepare.py b07 owner-ref.yml stage07 > prep07.log 2>&1
+          test "$(find stage02 -maxdepth 1 -type f | wc -l)" -eq 6
+          test "$(find stage07 -maxdepth 1 -type f | wc -l)" -eq 3
+          printf 'DUO_SWIFT stage=SOURCE_PREP result=PASS e02_files=6 e07_files=3\n'
+          stage=IMAGE_FETCH
+          image='docker.io/library/swift@sha256:dea1cda968f50709f8a40d68efc84248c2402a12ec03bf2b0ca76cbafc939a39'
+          timeout 120s docker pull "$image" > image.log 2>&1
+          printf 'DUO_SWIFT stage=IMAGE_FETCH result=PASS\n'
+          stage=BINARIES
+          run_check() {
+            local name="$1" src="$2" expect="$3"; shift 3
+            timeout 135s docker run --rm -i --pull=never --network=none --read-only --cap-drop=ALL \
+              --security-opt=no-new-privileges --user "$(id -u):$(id -g)" \
+              --tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777,size=512m \
+              --mount "type=bind,src=$PWD/$src,dst=/fixtures,readonly" --workdir /fixtures \
+              -e HOME=/tmp -e CLANG_MODULE_CACHE_PATH=/tmp/module-cache "$image" /bin/bash -se -- "$name" "$expect" "$@" <<'SWIFT'
+          set -euo pipefail
+          name="$1"; expect="$2"; shift 2
+          test "$(uname -m)" = x86_64
+          swiftc --version > /tmp/toolchain
+          grep -Eq 'Swift version 6\.4\.3([[:space:]]|$)' /tmp/toolchain
+          grep -Eq '^Target: x86_64-.*linux' /tmp/toolchain
+          printf 'DUO_SWIFT stage=%s_SWIFT_VERSION swift=6.4.3 platform=linux-x86_64 result=PASS\n' "$name"
+          if ! timeout 95s swiftc -swift-version 5 -parse-as-library -module-cache-path /tmp/module-cache "$@" -o /tmp/check > /tmp/compile.log 2>&1; then
+            printf 'DUO_SWIFT stage=%s_COMPILE result=FAIL\n' "$name"
+            exit 1
+          fi
+          printf 'DUO_SWIFT stage=%s_COMPILE result=PASS\n' "$name"
+          if ! timeout 25s /tmp/check > /tmp/fixture.log 2>&1 || [ "$(cat /tmp/fixture.log)" != "$expect" ]; then
+            printf 'DUO_SWIFT stage=%s_FIXTURE result=FAIL\n' "$name"
+            exit 1
+          fi
+          printf 'DUO_SWIFT stage=%s_FIXTURE result=PASS scope=FOUNDATION_ONLY\n' "$name"
+          SWIFT
+          }
+          run_check E02 stage02 E02_BUNDLED_NOTE_SOURCE_CHECK_OK KnowledgeMap.swift ReadingRecord.swift LibraryTexts.swift ReadingWindow.swift ReaderLayout.swift SampleOriginalAdmissionChecks.swift > e02.log 2>&1 & a=$!
+          run_check E07_CONSENT stage07 LOCAL_INSIGHT_REQUEST_CHECKS_OK LocalInsightRequest.swift LocalInsightChecks.swift > consent.log 2>&1 & b=$!
+          run_check E07_READY stage07 E07_OBSERVED_READINESS_ONLY_OK LocalInsightRequest.swift ObservedReadinessTests.swift > readiness.log 2>&1 & c=$!
+          failed=0
+          for pid in "$a" "$b" "$c"; do wait "$pid" || failed=1; done
+          for log in e02.log consent.log readiness.log; do
+            grep -E '^DUO_SWIFT stage=(E02|E07_CONSENT|E07_READY)_(SWIFT_VERSION|COMPILE|FIXTURE) (swift=6\.4\.3 platform=linux-x86_64 )?result=(PASS|FAIL)( scope=FOUNDATION_ONLY)?$' "$log" || :
+          done
+          exit "$failed"
