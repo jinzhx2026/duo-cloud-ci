@@ -1,0 +1,120 @@
+name: Duo public native Quartz session metadata
+on:
+  push:
+    branches: [codex/duo-provision-273-ci]
+    paths: [.github/workflows/duo-free-xcode27-native-quartz-metadata.yml]
+permissions: {}
+concurrency:
+  group: duo-free-xcode27-native-quartz-metadata
+  cancel-in-progress: false
+jobs:
+  standalone-quartz:
+    if: >-
+      github.repository == 'jinzhx2026/duo-cloud-ci' && github.event.repository.private == false &&
+      github.ref == 'refs/heads/codex/duo-provision-273-ci' && github.run_attempt == '1' &&
+      github.event.created == false && github.event.deleted == false && github.event.forced == false &&
+      github.event.before == 'f4e7969be538cc9eeaca8ea697fc58056e7311f6' && github.event.head_commit.message == 'Run guarded standalone native Quartz session metadata probe'
+    runs-on: xcode-27
+    timeout-minutes: 2
+    steps:
+      - name: Verify physical standalone tools and read only Quartz session presence
+        shell: /bin/bash --noprofile --norc -e {0}
+        run: |
+          set +x
+          set -euo pipefail
+          export LC_ALL=C
+          if record=$(/usr/sbin/pkgutil --pkg-info=com.apple.pkg.CLTools_Executables 2>/dev/null); then
+            if printf '%s\n' "$record" | /usr/bin/grep -Fqx 'version: 27.3.0.0.1796019205'; then
+              printf 'DUO_CG phase=RECEIPT outcome=EXACT_VERSION_OBSERVED\n'
+            else
+              printf 'DUO_CG phase=RECEIPT outcome=VERSION_UNCERTAIN\n'; exit 0
+            fi
+          else
+            printf 'DUO_CG phase=RECEIPT outcome=RECEIPT_UNAVAILABLE\n'; exit 0
+          fi
+          inspect() {
+            local phase="$1" file="$2" kind="$3" row owner mode extra listing
+            if [[ -L "$file" ]]; then printf 'DUO_CG phase=%s outcome=SYMLINK_HOLD\n' "$phase"; return 1; fi
+            if [[ "$kind" == DIR && ! -d "$file" || "$kind" == FILE && ! -f "$file" ]]; then
+              printf 'DUO_CG phase=%s outcome=MISSING_OR_WRONG_TYPE_HOLD\n' "$phase"; return 1
+            fi
+            if ! row=$(/usr/bin/stat -f '%u %p' "$file"); then printf 'DUO_CG phase=%s outcome=STAT_HOLD\n' "$phase"; return 1; fi
+            read -r owner mode extra <<< "$row"
+            if [[ ! $owner =~ ^[0-9]+$ || ! $mode =~ ^[0-7]{3,8}$ || -n $extra ]]; then
+              printf 'DUO_CG phase=%s outcome=METADATA_HOLD\n' "$phase"; return 1
+            fi
+            if [[ "$owner" != 0 ]]; then printf 'DUO_CG phase=%s outcome=NON_ROOT_HOLD\n' "$phase"; return 1; fi
+            if (( (8#$mode & 0022) != 0 )); then printf 'DUO_CG phase=%s outcome=GROUP_OR_WORLD_WRITE_HOLD\n' "$phase"; return 1; fi
+            if ! listing=$(/bin/ls -lde "$file"); then printf 'DUO_CG phase=%s outcome=ACL_QUERY_HOLD\n' "$phase"; return 1; fi
+            if [[ $listing == *$'\n'* ]]; then printf 'DUO_CG phase=%s outcome=EXTENDED_ACL_HOLD\n' "$phase"; return 1; fi
+            printf 'DUO_CG phase=%s outcome=METADATA_OBSERVED\n' "$phase"
+          }
+          if [[ "${RUNNER_ENVIRONMENT:-}" != github-hosted || "${RUNNER_OS:-}" != macOS || "${RUNNER_ARCH:-}" != ARM64 || "${ImageVersion:-}" != 20261216.0451.1 || "$(/usr/bin/sw_vers -buildVersion)" != 26A434 ]]; then
+            printf 'DUO_CG phase=IMAGE outcome=IDENTITY_HOLD\n'; exit 0
+          fi
+          d=/Library/Developer/CommandLineTools
+          sdk="$d/SDKs/MacOSX27.3.sdk"
+          fw="$sdk/System/Library/Frameworks"
+          for p in / /Library /Library/Developer "$d" "$d/usr" "$d/usr/bin" "$d/SDKs" "$sdk" "$sdk/usr" "$sdk/usr/lib" "$sdk/System" "$sdk/System/Library" "$fw"; do
+            inspect HOST_ANCESTRY "$p" DIR || exit 0
+          done
+          inspect CLANG "$d/usr/bin/clang" FILE || exit 0
+          inspect LINKER "$d/usr/bin/ld" FILE || exit 0
+          inspect SYSTEM_STUB "$sdk/usr/lib/libSystem.tbd" FILE || exit 0
+          for name in CoreGraphics CoreFoundation; do
+            for p in "$fw/$name.framework" "$fw/$name.framework/Versions" "$fw/$name.framework/Versions/A"; do
+              inspect FRAMEWORK_ANCESTRY "$p" DIR || exit 0
+            done
+            inspect FRAMEWORK_STUB "$fw/$name.framework/Versions/A/$name.tbd" FILE || exit 0
+          done
+          stamp() {
+            /usr/bin/stat -f '%d:%i:%z:%m:%c' "$d/usr/bin/clang" "$d/usr/bin/ld" "$sdk/usr/lib/libSystem.tbd" "$fw/CoreGraphics.framework/Versions/A/CoreGraphics.tbd" "$fw/CoreFoundation.framework/Versions/A/CoreFoundation.tbd"
+          }
+          before=$(stamp)
+          for p in "$d/usr/bin/clang" "$d/usr/bin/ld"; do
+            if ! /usr/bin/codesign --verify --strict --all-architectures -R='anchor apple' "$p" >/dev/null 2>&1; then
+              printf 'DUO_CG phase=AUTH outcome=SIGNATURE_HOLD\n'; exit 0
+            fi
+          done
+          [[ "$before" == "$(stamp)" ]] || { printf 'DUO_CG phase=AUTH outcome=IDENTITY_CHANGED_HOLD\n'; exit 0; }
+          printf 'DUO_CG phase=AUTH outcome=TOOLS_AND_EXACT_STUBS_GATED\n'
+          umask 077
+          tmp=$(/usr/bin/mktemp -d)
+          trap '/bin/rm -rf -- "$tmp"' EXIT
+          [[ -d "$tmp" && ! -L "$tmp" && "$(/usr/bin/stat -f '%u:%Lp' "$tmp")" == "$(/usr/bin/id -u):700" ]] || { printf 'DUO_CG phase=TEMP outcome=OWNER_HOLD\n'; exit 0; }
+          cd "$tmp"
+          /bin/cat > observe.c <<'C'
+          extern const void *CGSessionCopyCurrentDictionary(void);
+          extern void CFRelease(const void *);
+          extern int puts(const char *);
+          int main(void) {
+              const void *result = CGSessionCopyCurrentDictionary();
+              if (!result) { puts("DICTIONARY_NULL"); return 0; }
+              CFRelease(result);
+              puts("DICTIONARY_NONNULL");
+              return 0;
+          }
+          C
+          clean() { /usr/bin/env -i PATH=/nonexistent HOME="$tmp" TMPDIR="$tmp" LC_ALL=C "$@"; }
+          if ! clean "$d/usr/bin/clang" -target arm64-apple-macosx27.0 -fno-lto -nostdinc -fno-modules -c observe.c -o observe.o >compile.log 2>&1 || [[ ! -s observe.o || -L observe.o ]]; then
+            printf 'DUO_CG phase=COMPILE outcome=COMPILE_HOLD\n'; exit 0
+          fi
+          [[ "$before" == "$(stamp)" ]] || { printf 'DUO_CG phase=COMPILE outcome=IDENTITY_CHANGED_HOLD\n'; exit 0; }
+          if ! clean "$d/usr/bin/ld" -arch arm64 -platform_version macos 27.0 27.3 -syslibroot "$sdk" -o observe observe.o "$sdk/usr/lib/libSystem.tbd" "$fw/CoreGraphics.framework/Versions/A/CoreGraphics.tbd" "$fw/CoreFoundation.framework/Versions/A/CoreFoundation.tbd" >link.log 2>&1 || [[ ! -s observe || ! -x observe || -L observe ]]; then
+            printf 'DUO_CG phase=LINK outcome=LINK_HOLD\n'; exit 0
+          fi
+          [[ "$before" == "$(stamp)" ]] || { printf 'DUO_CG phase=LINK outcome=IDENTITY_CHANGED_HOLD\n'; exit 0; }
+          header=$(/usr/bin/od -An -tx1 -N16 observe | /usr/bin/tr -d '[:space:]')
+          if [[ ! "$header" =~ ^cffaedfe0c000001[0-9a-f]{8}02000000$ ]]; then
+            printf 'DUO_CG phase=LINK outcome=HEADER_HOLD\n'; exit 0
+          fi
+          if result=$(clean "$tmp/observe" 2>/dev/null); then
+            case "$result" in
+              DICTIONARY_NULL|DICTIONARY_NONNULL)
+                printf 'DUO_CG phase=API outcome=%s scope=QUARTZ_SESSION_ONLY no_xcode=YES no_ui=YES no_product=YES\n' "$result"
+                ;;
+              *) printf 'DUO_CG phase=API outcome=UNCLASSIFIED_HOLD\n' ;;
+            esac
+          else
+            printf 'DUO_CG phase=API outcome=EXECUTION_HOLD\n'
+          fi
