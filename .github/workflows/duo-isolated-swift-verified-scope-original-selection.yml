@@ -1,0 +1,105 @@
+name: Duo isolated Linux Swift verified scope and original selection
+on:
+  push:
+    branches:
+      - codex/duo-provision-273-ci
+    paths:
+      - .github/workflows/duo-isolated-swift-verified-scope-original-selection.yml
+permissions: {}
+jobs:
+  verified-scope-original-selection:
+    if: >
+      github.repository == 'jinzhx2026/duo-cloud-ci' && github.event.repository.private == false &&
+      github.ref == 'refs/heads/codex/duo-provision-273-ci' && github.run_attempt == '1' &&
+      github.event.created == false && github.event.deleted == false && github.event.forced == false &&
+      github.event.before == 'bc2227ee8feb2c5be8d16e08d327fa990fd81867' && github.event.head_commit.message == 'Run isolated Swift verified scope and original selection fixtures'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Prepare exact inputs and run two independent Swift binaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          unset GH_TOKEN GITHUB_TOKEN || :
+          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+          stage=ENV_HOST
+          work=$(mktemp -d)
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_SWIFT stage=%s result=FAIL\n" "$stage"; fi; rm -rf -- "$work"; exit "$rc"' EXIT
+          cd "$work"
+          for tool in git python3 timeout docker; do
+            command -v "$tool" >/dev/null || { printf 'DUO_SWIFT host_tool_missing=%s\n' "$tool"; exit 1; }
+          done
+          test "$(uname -m)" = x86_64
+          printf 'DUO_SWIFT stage=ENV_HOST result=PASS\n'
+          stage=FETCH
+          git init -q source
+          timeout 120s git -C source -c credential.helper= fetch -q --no-tags --depth=1 https://github.com/jinzhx2026/duo-reader.git b0a0385b59f49f21a5b5cb6e4ca7fd9bf41c959d 4108f330d3174a22f50f897bb7238f95ed3a7b83 > fetch.log 2>&1
+          stage=PIN
+          timeout 50s python3 - > pin.log 2>&1 <<'PY'
+          from pathlib import Path, PurePosixPath
+          import subprocess
+          pkg='b0a0385b59f49f21a5b5cb6e4ca7fd9bf41c959d'; base='4108f330d3174a22f50f897bb7238f95ed3a7b83'
+          def git(*a):
+              return subprocess.check_output(['git','-C','source',*a])
+          for commit in (pkg,base):
+              assert git('rev-parse',commit+'^{commit}').decode().strip()==commit
+          for commit,folder,items in (
+              (pkg,'packages',{"ci/e05-current-verified-scope-draft/manifest.json":"adcaa096295f960adf41f1c7034dddbfaa34ba5b","ci/e05-current-verified-scope-draft/verify.py":"e1d80a416e8ba45b523d2aac8743ff114f414e75","ci/e05-current-verified-scope-draft/E05VerifiedRowsScopeChecks.swift":"604923dcbf1f4c5598043a406d34610663f8d8a2","ci/f03-actual-original-selection-host-draft/prepare_inputs.py":"fc1a6b28cf56830b1e38b52046f446c60671cd12","ci/f03-actual-original-selection-host-draft/F03OriginalSelectionChecks.swift":"94f026415fbf08484648836463703e176d7460c0"}),
+              (base,'frozen',{"DuoReader/KnowledgeMap.swift":"5b6ac368dc28c10bb3920a035b4a8bccd64c520d","DuoReader/StarAtlas.swift":"80bc6bc0434229547419dde5eba4ec48cd277a3d","DuoReader/ReadingRecord.swift":"fd912b6e91bb853492c786a1d42407eb2593cd69","DuoReader/LibraryTexts.swift":"a23da62f5e8fdc6b1e89899b8347fa7d6cf6dcd4","DuoReader/ReadingWindow.swift":"df8464470469fd4fa812c326450d657ce5c6f25c","DuoReader/ReaderLayout.swift":"4672ad29ff316274d0978520928bb2db875239a4","ci/e01-final-available-dependency-draft/manifest.json":"105db0468f8abc57fbdf2b27a6072df788eeec96","ci/e07-final-strict-rebind-draft/recipe.json":"f27b488acb8b2b6b5ec607f4748ea69cfb5f3242","ci/e02-quote-layout-current-rebind-draft/recipe.json":"37db33ce0302fd6816ea8e9f56671a7b995feaa4","ci/e02-sample-original-current-rebind-draft/recipe.json":"4a16b100adde37f6928153a74192bd8cd798512b","ci/e05-scope-caption-draft/scope-caption.patch":"b43eaaeee19b999259880ebe7ea1127aac3ef90f","ci/e01-verified-atlas-graph-adapter-draft/recipe.json":"bcdb27de1e6e9223fd7aebd621ec125584251b53","ci/f05-global-focus-rerank-draft/recipe.json":"d7311789030dfda898dc854c6a1b87e984e4fbe0","ci/e01-verified-atlas-read-owner-draft/recipe.json":"27d333f537e724416b06691ca1eb0ef48bdf3344","ci/e01-strict-atlas-read-draft/recipe.json":"88022f17943c08520934dfd1ad731e367964cde0","ci/e01-direct-atlas-note-owner-draft/recipe.json":"427f9a78964dd59792a72fa9361962df37066ae3","ci/e01-strict-topic-fixtures-draft/recipe.json":"239a8e75b4177d0f0d76898cdc0554dfd7ebd732","ci/owned-reader-note-typed-draft/recipe.json":"ec698d56f6ab064eff8a4d0a4081955183247297","DuoReader/CollectionPassages.swift":"18d0699a9d19f9b68dda86db44da8f3f61a3d088","DuoReader/PassageIndex.swift":"72e472042c6e72a7266eca34df66e2693b980120","ci/f02-f03-minimal-integration-draft/minimal-integration.patch":"f4c1da82ae88dd422f90a07b41c06f7578b0f70e","ci/f03-position-domain-draft/position-domain.patch":"c4b3c24d3061a0154f2511f3c1035356c6ea259f","ci/f03-original-utf8-identity-draft/selected.patch":"2cef81e49c1b8cdf17c4d5d360545130a0d010b2","ci/f03-original-mismatch-admission-draft/admission.patch":"a345af184ac6c8d9bc671bbdf0518edbd7dd4747","ci/f03-explicit-original-scan-draft/recipe.json":"901b1da7090cf9a1aeb8991427752557d71e8b67","ci/f03-original-boundary-sticky-draft/recipe.json":"8a1e6a3e2fc1d87a864bc63a59adc8a0113d4b36"})):
+              for path,want in items.items():
+                  pp=PurePosixPath(path)
+                  assert pp.as_posix()==path and not pp.is_absolute() and '..' not in pp.parts
+                  obj=commit+':'+path
+                  assert git('rev-parse',obj).decode().strip()==want
+                  assert git('cat-file','-t',want).strip()==b'blob'
+                  out=Path(folder)/path
+                  out.parent.mkdir(parents=True,exist_ok=True)
+                  out.write_bytes(git('show',obj))
+          PY
+          printf 'DUO_SWIFT stage=PIN result=PASS\n'
+          stage=SOURCE_PREP
+          timeout 40s python3 -I -B packages/ci/e05-current-verified-scope-draft/verify.py "$PWD/frozen" --stage "$PWD/scope" > scope-prep.log 2>&1
+          timeout 40s python3 -I -B packages/ci/f03-actual-original-selection-host-draft/prepare_inputs.py "$PWD/frozen" --stage "$PWD/selection" > selection-prep.log 2>&1
+          test "$(find scope -maxdepth 1 -type f | wc -l)" -eq 6
+          test "$(find selection -maxdepth 1 -type f | wc -l)" -eq 2
+          printf 'DUO_SWIFT stage=SOURCE_PREP result=PASS e05_files=6 f03_files=2\n'
+          stage=IMAGE_FETCH
+          image='docker.io/library/swift@sha256:dea1cda968f50709f8a40d68efc84248c2402a12ec03bf2b0ca76cbafc939a39'
+          timeout 120s docker pull "$image" > image.log 2>&1
+          printf 'DUO_SWIFT stage=IMAGE_FETCH result=PASS\n'
+          stage=BINARIES
+          run_check() {
+            local name="$1" src="$2" expect="$3"; shift 3
+            timeout 135s docker run --rm -i --pull=never --network=none --read-only --cap-drop=ALL \
+              --security-opt=no-new-privileges --user "$(id -u):$(id -g)" \
+              --tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777,size=512m \
+              --mount "type=bind,src=$PWD/$src,dst=/fixtures,readonly" --workdir /fixtures \
+              -e HOME=/tmp -e CLANG_MODULE_CACHE_PATH=/tmp/module-cache "$image" /bin/bash -se -- "$name" "$expect" "$@" <<'SWIFT'
+          set -euo pipefail
+          name="$1"; expect="$2"; shift 2
+          test "$(uname -m)" = x86_64
+          swiftc --version > /tmp/toolchain
+          grep -Eq 'Swift version 6\.4\.3([[:space:]]|$)' /tmp/toolchain
+          grep -Eq '^Target: x86_64-.*linux' /tmp/toolchain
+          printf 'DUO_SWIFT stage=%s_SWIFT_VERSION swift=6.4.3 platform=linux-x86_64 result=PASS\n' "$name"
+          if ! timeout 95s swiftc -swift-version 5 -parse-as-library -module-cache-path /tmp/module-cache "$@" -o /tmp/check > /tmp/compile.log 2>&1; then
+            printf 'DUO_SWIFT stage=%s_COMPILE result=FAIL\n' "$name"
+            exit 1
+          fi
+          printf 'DUO_SWIFT stage=%s_COMPILE result=PASS\n' "$name"
+          if ! timeout 25s /tmp/check > /tmp/fixture.log 2>&1 || [ "$(cat /tmp/fixture.log)" != "$expect" ]; then
+            printf 'DUO_SWIFT stage=%s_FIXTURE result=FAIL\n' "$name"
+            exit 1
+          fi
+          printf 'DUO_SWIFT stage=%s_FIXTURE result=PASS scope=FOUNDATION_ONLY\n' "$name"
+          SWIFT
+          }
+          run_check E05 scope E05_VERIFIED_ROWS_SCOPE_OK KnowledgeMap.swift ReadingRecord.swift LibraryTexts.swift ReadingWindow.swift ReaderLayout.swift E05VerifiedRowsScopeChecks.swift > scope.log 2>&1 & a=$!
+          run_check F03 selection 'F03_ACTUAL_ORIGINAL_SELECTION_CHECK_OK cases=16' F03ActualOriginalSelection.swift F03OriginalSelectionChecks.swift > selection.log 2>&1 & b=$!
+          failed=0
+          for pid in "$a" "$b"; do wait "$pid" || failed=1; done
+          for log in scope.log selection.log; do
+            grep -E '^DUO_SWIFT stage=(E05|F03)_(SWIFT_VERSION|COMPILE|FIXTURE) (swift=6\.4\.3 platform=linux-x86_64 )?result=(PASS|FAIL)( scope=FOUNDATION_ONLY)?$' "$log" || :
+          done
+          exit "$failed"
