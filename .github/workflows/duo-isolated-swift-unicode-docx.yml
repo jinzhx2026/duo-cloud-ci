@@ -1,0 +1,93 @@
+name: Duo isolated Linux Swift Unicode and DOCX anchor fixtures
+on:
+  push:
+    branches:
+      - codex/duo-provision-273-ci
+    paths:
+      - .github/workflows/duo-isolated-swift-unicode-docx.yml
+permissions: {}
+jobs:
+  unicode-docx:
+    if: >
+      github.repository == 'jinzhx2026/duo-cloud-ci' && github.event.repository.private == false &&
+      github.ref == 'refs/heads/codex/duo-provision-273-ci' && github.run_attempt == '1' &&
+      github.event.created == false && github.event.deleted == false && github.event.forced == false &&
+      github.event.before == '12e142d4da078a70b162de624e73028bab656cbb' && github.event.head_commit.message == 'Run isolated Swift original matching and DOCX anchor fixtures'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Verify frozen synthetic UTF-8 and DOCX anchor fixtures independently
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          unset GH_TOKEN GITHUB_TOKEN || :
+          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+          stage=ENV_HOST
+          work=$(mktemp -d)
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_SWIFT stage=%s result=FAIL\n" "$stage"; fi; rm -rf -- "$work"; exit "$rc"' EXIT
+          cd "$work"
+          for tool in git python3 timeout docker; do
+            command -v "$tool" >/dev/null || { printf 'DUO_SWIFT host_tool_missing=%s\n' "$tool"; exit 1; }
+          done
+          test "$(uname -m)" = x86_64
+          printf 'DUO_SWIFT stage=ENV_HOST result=PASS\n'
+          stage=FETCH
+          git init -q source
+          timeout 120s git -C source -c credential.helper= fetch -q --no-tags --depth=1 https://github.com/jinzhx2026/duo-reader.git 75a1380a5acd16238b49bf88e87bc8ec37ea45d4 > fetch.log 2>&1
+          stage=PIN
+          timeout 45s python3 - > pin.log 2>&1 <<'PY'
+          from pathlib import Path
+          import subprocess
+          repo='source'
+          package='75a1380a5acd16238b49bf88e87bc8ec37ea45d4'
+          assert subprocess.check_output(['git','-C',repo,'rev-parse',package+'^{commit}']).decode().strip()==package
+          for path, blob in {"ci/f03-original-utf8-identity-draft/CanonicalGuardCheck.swift":"d249c9d0ab91fb5330e180deb42137f3c2d3d93c","ci/docx-same-paragraph-anchor-draft/SentenceAnchor.swift":"097140e77f29583f7bd86ca62489f448beddae59","ci/docx-same-paragraph-anchor-draft/SentenceAnchorTests.swift":"28668b418e6627ad4de7d497ac68cb541a7f2057","ci/docx-same-paragraph-anchor-draft/fixture.py":"a2af638cc5e2669a12604f7fa6e5dea060a2bdb1"}.items():
+              obj=package+':'+path
+              assert subprocess.check_output(['git','-C',repo,'rev-parse',obj]).decode().strip()==blob
+              assert subprocess.check_output(['git','-C',repo,'cat-file','-t',blob]).strip()==b'blob'
+              out=Path('inputs')/path
+              out.parent.mkdir(parents=True,exist_ok=True)
+              out.write_bytes(subprocess.check_output(['git','-C',repo,'show',obj]))
+          PY
+          cd inputs
+          printf 'DUO_SWIFT stage=PIN result=PASS files=4\n'
+          stage=DOCX_SYNTHETIC_PREP
+          (cd ci/docx-same-paragraph-anchor-draft && timeout 15s python3 fixture.py > fixture.json 2> fixture-prep.log)
+          printf 'DUO_SWIFT stage=DOCX_SYNTHETIC_PREP result=PASS\n'
+          stage=IMAGE_FETCH
+          image='docker.io/library/swift@sha256:dea1cda968f50709f8a40d68efc84248c2402a12ec03bf2b0ca76cbafc939a39'
+          timeout 120s docker pull "$image" > image.log 2>&1
+          printf 'DUO_SWIFT stage=IMAGE_FETCH result=PASS\n'
+          stage=ISOLATED_SWIFT
+          timeout 250s docker run --rm -i --pull=never --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges --user "$(id -u):$(id -g)" \
+            --tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777,size=512m \
+            --mount "type=bind,src=$PWD,dst=/fixtures,readonly" --workdir /fixtures \
+            -e HOME=/tmp -e CLANG_MODULE_CACHE_PATH=/tmp/module-cache "$image" /bin/bash -se <<'SWIFT'
+          set -euo pipefail
+          stage=ENV_CONTAINER
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_SWIFT stage=%s result=FAIL\n" "$stage"; fi; exit "$rc"' EXIT
+          test "$(uname -m)" = x86_64
+          command -v swiftc >/dev/null || { printf 'DUO_SWIFT swiftc=NOT_FOUND\n'; exit 1; }
+          stage=SWIFT_VERSION
+          swiftc --version > /tmp/toolchain
+          grep -Eq 'Swift version 6\.4\.3([[:space:]]|$)' /tmp/toolchain
+          grep -Eq '^Target: x86_64-.*linux' /tmp/toolchain
+          printf 'DUO_SWIFT stage=SWIFT_VERSION swift=6.4.3 platform=linux-x86_64 result=PASS\n'
+          failed=0
+          if timeout 90s swiftc -swift-version 5 -parse-as-library ci/f03-original-utf8-identity-draft/CanonicalGuardCheck.swift -o /tmp/canonical-fixture > /tmp/f03-compile.log 2>&1; then
+            printf 'DUO_SWIFT stage=F03_COMPILE result=PASS\n'
+            if timeout 25s /tmp/canonical-fixture > /tmp/f03-fixture.log 2>&1 && test "$(cat /tmp/f03-fixture.log)" = 'Standalone canonical guard: 9 synthetic Swift cases passed; no App or Files'; then
+              printf 'DUO_SWIFT stage=F03_FIXTURE result=PASS count=9 scope=FOUNDATION_ONLY\n'
+            else printf 'DUO_SWIFT stage=F03_FIXTURE result=FAIL\n'; failed=1; fi
+          else printf 'DUO_SWIFT stage=F03_COMPILE result=FAIL\n'; failed=1; fi
+          if timeout 90s swiftc -swift-version 5 -parse-as-library ci/docx-same-paragraph-anchor-draft/SentenceAnchor.swift ci/docx-same-paragraph-anchor-draft/SentenceAnchorTests.swift -o /tmp/docx-fixture > /tmp/docx-compile.log 2>&1; then
+            printf 'DUO_SWIFT stage=DOCX_COMPILE result=PASS\n'
+            if (cd ci/docx-same-paragraph-anchor-draft && timeout 25s /tmp/docx-fixture) > /tmp/docx-fixture.log 2>&1 && test "$(cat /tmp/docx-fixture.log)" = '14/14 Swift model and record checks PASS'; then
+              printf 'DUO_SWIFT stage=DOCX_FIXTURE result=PASS count=14 scope=FOUNDATION_ONLY\n'
+            else printf 'DUO_SWIFT stage=DOCX_FIXTURE result=FAIL\n'; failed=1; fi
+          else printf 'DUO_SWIFT stage=DOCX_COMPILE result=FAIL\n'; failed=1; fi
+          stage=AGGREGATE
+          exit "$failed"
+          SWIFT
