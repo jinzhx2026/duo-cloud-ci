@@ -1,0 +1,47 @@
+name: Duo CI fresh standard Xcode 27 protected-root observation
+on:
+  push:
+    branches: [codex/duo-provision-273-ci]
+    paths: [.github/workflows/duo-free-xcode27-fresh-root-control.yml]
+permissions: {}
+concurrency:
+  group: duo-free-xcode27-fresh-root-control
+  cancel-in-progress: false
+jobs:
+  root-control:
+    if: >-
+      github.repository == 'jinzhx2026/duo-cloud-ci' && github.event.repository.private == false &&
+      github.ref == 'refs/heads/codex/duo-provision-273-ci' && github.run_attempt == '1' &&
+      github.event.created == false && github.event.deleted == false && github.event.forced == false &&
+      github.event.before == 'b53cff1714bac6b1cdf895eecd152d27fd90863b' && github.event.head_commit.message == 'Observe protected root on freshly allocated xcode 27 standard host'
+    runs-on: xcode-27
+    timeout-minutes: 2
+    steps:
+      - name: Read access metadata only, never start Xcode or access product
+        shell: /bin/bash --noprofile --norc -e {0}
+        run: |
+          set +x
+          set -euo pipefail
+          export LC_ALL=C
+          for path in / /Applications /Applications/Xcode_27.3_Release_Candidate.app /Applications/Xcode_27.3_Release_Candidate.app/Contents /Applications/Xcode_27.3_Release_Candidate.app/Contents/Developer; do
+            case "$path" in
+              /) phase=ROOT ;;
+              /Applications) phase=APPLICATIONS ;;
+              *.app) phase=BUNDLE ;;
+              */Contents) phase=CONTENTS ;;
+              */Developer) phase=DEVELOPER ;;
+            esac
+            if [[ -L "$path" || ! -d "$path" ]]; then printf 'DUO_ROOT phase=%s outcome=NOT_PHYSICAL_HOLD\n' "$phase"; exit 0; fi
+            if ! row=$(/usr/bin/stat -f '%u %p' "$path"); then printf 'DUO_ROOT phase=%s outcome=STAT_HOLD\n' "$phase"; exit 0; fi
+            read -r owner mode extra <<< "$row"
+            if [[ ! $owner =~ ^[0-9]+$ || ! $mode =~ ^[0-7]{3,8}$ || -n $extra ]]; then
+              printf 'DUO_ROOT phase=%s outcome=METADATA_HOLD\n' "$phase"; exit 0
+            fi
+            if [[ "$owner" != 0 ]]; then printf 'DUO_ROOT phase=%s outcome=NON_ROOT_HOLD\n' "$phase"; exit 0; fi
+            if (( (8#$mode & 0002) != 0 )); then printf 'DUO_ROOT phase=%s outcome=WORLD_WRITE_HOLD\n' "$phase"; exit 0; fi
+            if (( (8#$mode & 0020) != 0 )); then printf 'DUO_ROOT phase=%s outcome=GROUP_WRITE_HOLD\n' "$phase"; exit 0; fi
+            if ! listing=$(/bin/ls -lde "$path"); then printf 'DUO_ROOT phase=%s outcome=ACL_QUERY_HOLD\n' "$phase"; exit 0; fi
+            if [[ $listing == *$'\n'* ]]; then printf 'DUO_ROOT phase=%s outcome=EXTENDED_ACL_HOLD\n' "$phase"; exit 0; fi
+            printf 'DUO_ROOT phase=%s outcome=METADATA_OBSERVED\n' "$phase"
+          done
+          printf 'DUO_ROOT phase=END outcome=METADATA_ONLY no_xcode=YES no_product=YES\n'
