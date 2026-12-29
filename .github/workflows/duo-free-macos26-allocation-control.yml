@@ -1,0 +1,32 @@
+name: Duo CI public standard macOS 26 allocation control
+on:
+  push:
+    branches: [codex/duo-provision-273-ci]
+    paths: [.github/workflows/duo-free-macos26-allocation-control.yml]
+permissions: {}
+concurrency:
+  group: duo-free-macos26-allocation-control
+  cancel-in-progress: false
+jobs:
+  allocation-control:
+    if: >-
+      github.repository == 'jinzhx2026/duo-cloud-ci' && github.event.repository.private == false &&
+      github.ref == 'refs/heads/codex/duo-provision-273-ci' && github.run_attempt == '1' &&
+      github.event.created == false && github.event.deleted == false && github.event.forced == false &&
+      github.event.before == '8b42abf7311c90d97d5304361e7f5c5062b8791b' && github.event.head_commit.message == 'Observe standard macOS 26 allocation without product code'
+    runs-on: macos-26
+    timeout-minutes: 2
+    steps:
+      - name: Observe allocation and OS class without checking out any code
+        shell: /bin/bash --noprofile --norc -e {0}
+        run: |
+          set +x
+          set -euo pipefail
+          export LC_ALL=C
+          arch=$(/usr/bin/uname -m)
+          version=$(/usr/bin/sw_vers -productVersion)
+          if [[ "$arch" != arm64 || ! "$version" =~ ^26\.[0-9]+(\.[0-9]+)?$ ]]; then
+            printf 'DUO_MAC_CONTROL outcome=UNEXPECTED_OS_OR_ARCH scope=OS_ONLY\n'
+            exit 1
+          fi
+          printf 'DUO_MAC_CONTROL outcome=ALLOCATED os_major=26 arch=arm64 scope=OS_ONLY no_xcode=YES no_product=YES\n'
