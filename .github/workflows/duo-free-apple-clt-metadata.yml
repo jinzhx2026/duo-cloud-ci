@@ -13,7 +13,7 @@ jobs:
       github.repository == 'jinzhx2026/duo-cloud-ci' && github.event.repository.private == false &&
       github.ref == 'refs/heads/codex/duo-provision-273-ci' && github.run_attempt == '1' &&
       github.event.created == false && github.event.deleted == false && github.event.forced == false &&
-      github.event.before == '870c1acd2d02eb28a60dc08f0d80923ce6e08e43' && github.event.head_commit.message == 'Check Apple command line tools physical path without product or tool execution'
+      github.event.before == '97c2139c940c2a6f252f06f23966c1af3f867895' && github.event.head_commit.message == 'Retry unallocated standalone Apple 27.3 command line tools metadata precheck'
     runs-on: xcode-27
     timeout-minutes: 2
     steps:
