@@ -1,0 +1,66 @@
+name: Duo CI alternate macOS 26 standalone command line tools metadata
+on:
+  push:
+    branches: [codex/duo-provision-273-ci]
+    paths: [.github/workflows/duo-free-macos26-clt-metadata.yml]
+permissions: {}
+concurrency:
+  group: duo-free-macos26-clt-metadata
+  cancel-in-progress: false
+jobs:
+  clt-metadata:
+    if: >-
+      github.repository == 'jinzhx2026/duo-cloud-ci' && github.event.repository.private == false &&
+      github.ref == 'refs/heads/codex/duo-provision-273-ci' && github.run_attempt == '1' &&
+      github.event.created == false && github.event.deleted == false && github.event.forced == false &&
+      github.event.before == '722610ae93ecc21d7a24c1198d98f4d59599e9a8' && github.event.head_commit.message == 'Check standalone Apple CLT on the alternate standard macOS 26 label'
+    runs-on: macos-26
+    timeout-minutes: 2
+    steps:
+      - name: Observe fixed Apple CLT package and physical components only
+        shell: /bin/bash --noprofile --norc -e {0}
+        run: |
+          set +x
+          set -euo pipefail
+          export LC_ALL=C
+          if record=$(/usr/sbin/pkgutil --pkg-info=com.apple.pkg.CLTools_Executables 2>/dev/null); then
+            if printf '%s\n' "$record" | /usr/bin/grep -Fqx 'version: 26.6.0.0.1781586589'; then
+              printf 'DUO_CLT phase=RECEIPT outcome=EXACT_VERSION_OBSERVED\n'
+            else
+              printf 'DUO_CLT phase=RECEIPT outcome=VERSION_UNCERTAIN\n'
+            fi
+          else
+            printf 'DUO_CLT phase=RECEIPT outcome=RECEIPT_UNAVAILABLE\n'
+          fi
+          inspect() {
+            local phase="$1" file="$2" kind="$3" row owner mode extra listing
+            if [[ -L "$file" ]]; then printf 'DUO_CLT phase=%s outcome=SYMLINK_HOLD\n' "$phase"; return 1; fi
+            if [[ "$kind" == DIR && ! -d "$file" || "$kind" == FILE && ! -f "$file" ]]; then
+              printf 'DUO_CLT phase=%s outcome=MISSING_OR_WRONG_TYPE_HOLD\n' "$phase"; return 1
+            fi
+            if ! row=$(/usr/bin/stat -f '%u %p' "$file"); then printf 'DUO_CLT phase=%s outcome=STAT_HOLD\n' "$phase"; return 1; fi
+            read -r owner mode extra <<< "$row"
+            if [[ ! $owner =~ ^[0-9]+$ || ! $mode =~ ^[0-7]{3,8}$ || -n $extra ]]; then
+              printf 'DUO_CLT phase=%s outcome=METADATA_HOLD\n' "$phase"; return 1
+            fi
+            if [[ "$owner" != 0 ]]; then printf 'DUO_CLT phase=%s outcome=NON_ROOT_HOLD\n' "$phase"; return 1; fi
+            if (( (8#$mode & 0022) != 0 )); then printf 'DUO_CLT phase=%s outcome=GROUP_OR_WORLD_WRITE_HOLD\n' "$phase"; return 1; fi
+            if ! listing=$(/bin/ls -lde "$file"); then printf 'DUO_CLT phase=%s outcome=ACL_QUERY_HOLD\n' "$phase"; return 1; fi
+            if [[ $listing == *$'\n'* ]]; then printf 'DUO_CLT phase=%s outcome=EXTENDED_ACL_HOLD\n' "$phase"; return 1; fi
+            printf 'DUO_CLT phase=%s outcome=METADATA_OBSERVED\n' "$phase"
+          }
+          d=/Library/Developer/CommandLineTools
+          inspect ROOT / DIR || exit 0
+          inspect LIBRARY /Library DIR || exit 0
+          inspect DEVELOPER /Library/Developer DIR || exit 0
+          inspect CLT "$d" DIR || exit 0
+          if inspect USR "$d/usr" DIR && inspect BIN "$d/usr/bin" DIR; then
+            inspect SWIFTC "$d/usr/bin/swiftc" FILE || :
+            inspect SWIFT_FRONTEND "$d/usr/bin/swift-frontend" FILE || :
+            inspect LINKER "$d/usr/bin/ld" FILE || :
+          fi
+          if inspect SDKS "$d/SDKs" DIR; then
+            inspect MACOS_SDK_26_5 "$d/SDKs/MacOSX26.5.sdk" DIR || :
+            inspect MACOS_SDK_26_6 "$d/SDKs/MacOSX26.6.sdk" DIR || :
+          fi
+          printf 'DUO_CLT phase=END outcome=METADATA_ONLY no_tool_execution=YES no_product=YES\n'
