@@ -1,0 +1,100 @@
+name: Duo CI protected standalone CLT frontend version preflight
+on:
+  push:
+    branches: [codex/duo-provision-273-ci]
+    paths: [.github/workflows/duo-free-macos26-clt-version-preflight.yml]
+permissions: {}
+concurrency:
+  group: duo-free-macos26-clt-version-preflight
+  cancel-in-progress: false
+jobs:
+  clt-metadata:
+    if: >-
+      github.repository == 'jinzhx2026/duo-cloud-ci' && github.event.repository.private == false &&
+      github.ref == 'refs/heads/codex/duo-provision-273-ci' && github.run_attempt == '1' &&
+      github.event.created == false && github.event.deleted == false && github.event.forced == false &&
+      github.event.before == 'f4737b99f77acc59fd2cb8824d4c0a8ea35fb27c' && github.event.head_commit.message == 'Verify admitted physical Apple CLT frontend version only'
+    runs-on: macos-26
+    timeout-minutes: 2
+    steps:
+      - name: Prove fixed Apple CLT paths before requesting frontend version only
+        shell: /bin/bash --noprofile --norc -e {0}
+        run: |
+          set +x
+          set -euo pipefail
+          export LC_ALL=C
+          if record=$(/usr/sbin/pkgutil --pkg-info=com.apple.pkg.CLTools_Executables 2>/dev/null); then
+            if printf '%s\n' "$record" | /usr/bin/grep -Fqx 'version: 26.6.0.0.1781586589'; then
+              printf 'DUO_CLT phase=RECEIPT outcome=EXACT_VERSION_OBSERVED\n'
+            else
+              printf 'DUO_CLT phase=RECEIPT outcome=VERSION_UNCERTAIN\n'; exit 0
+            fi
+          else
+            printf 'DUO_CLT phase=RECEIPT outcome=RECEIPT_UNAVAILABLE\n'; exit 0
+          fi
+          inspect() {
+            local phase="$1" file="$2" kind="$3" row owner mode extra listing
+            if [[ -L "$file" ]]; then printf 'DUO_CLT phase=%s outcome=SYMLINK_HOLD\n' "$phase"; return 1; fi
+            if [[ "$kind" == DIR && ! -d "$file" || "$kind" == FILE && ! -f "$file" ]]; then
+              printf 'DUO_CLT phase=%s outcome=MISSING_OR_WRONG_TYPE_HOLD\n' "$phase"; return 1
+            fi
+            if ! row=$(/usr/bin/stat -f '%u %p' "$file"); then printf 'DUO_CLT phase=%s outcome=STAT_HOLD\n' "$phase"; return 1; fi
+            read -r owner mode extra <<< "$row"
+            if [[ ! $owner =~ ^[0-9]+$ || ! $mode =~ ^[0-7]{3,8}$ || -n $extra ]]; then
+              printf 'DUO_CLT phase=%s outcome=METADATA_HOLD\n' "$phase"; return 1
+            fi
+            if [[ "$owner" != 0 ]]; then printf 'DUO_CLT phase=%s outcome=NON_ROOT_HOLD\n' "$phase"; return 1; fi
+            if (( (8#$mode & 0022) != 0 )); then printf 'DUO_CLT phase=%s outcome=GROUP_OR_WORLD_WRITE_HOLD\n' "$phase"; return 1; fi
+            if ! listing=$(/bin/ls -lde "$file"); then printf 'DUO_CLT phase=%s outcome=ACL_QUERY_HOLD\n' "$phase"; return 1; fi
+            if [[ $listing == *$'\n'* ]]; then printf 'DUO_CLT phase=%s outcome=EXTENDED_ACL_HOLD\n' "$phase"; return 1; fi
+            printf 'DUO_CLT phase=%s outcome=METADATA_OBSERVED\n' "$phase"
+          }
+          d=/Library/Developer/CommandLineTools
+          inspect ROOT / DIR || exit 0
+          inspect LIBRARY /Library DIR || exit 0
+          inspect DEVELOPER /Library/Developer DIR || exit 0
+          inspect CLT "$d" DIR || exit 0
+          inspect USR "$d/usr" DIR || exit 0
+          inspect BIN "$d/usr/bin" DIR || exit 0
+          inspect SWIFT_DRIVER "$d/usr/bin/swift-driver" FILE || exit 0
+          inspect SWIFT_FRONTEND "$d/usr/bin/swift-frontend" FILE || exit 0
+          inspect LINKER "$d/usr/bin/ld" FILE || exit 0
+          inspect SDKS "$d/SDKs" DIR || exit 0
+          inspect MACOS_SDK_26_5 "$d/SDKs/MacOSX26.5.sdk" DIR || exit 0
+          if [[ "${ImageVersion:-}" != 20261215.0569.1 || "$(/usr/bin/sw_vers -buildVersion)" != 25G342 ]]; then
+            printf 'DUO_CLT phase=IMAGE outcome=IDENTITY_HOLD\n'
+            exit 0
+          fi
+          identity() {
+            /usr/bin/stat -f '%d:%i:%z:%m:%c' "$d/usr/bin/swift-driver" "$d/usr/bin/swift-frontend" "$d/usr/bin/ld"
+          }
+          before=$(identity)
+          for file in swift-driver swift-frontend ld; do
+            if ! /usr/bin/codesign --verify --strict --all-architectures -R='anchor apple' "$d/usr/bin/$file" >/dev/null 2>&1; then
+              printf 'DUO_CLT phase=AUTH outcome=APPLE_SIGNATURE_HOLD\n'
+              exit 0
+            fi
+          done
+          printf 'DUO_CLT phase=AUTH outcome=APPLE_SIGNATURES_OBSERVED\n'
+          tmp=$(/usr/bin/mktemp -d)
+          trap '/bin/rm -rf -- "$tmp"' EXIT
+          cd "$tmp"
+          if [[ "$before" != "$(identity)" ]]; then
+            printf 'DUO_CLT phase=AUTH outcome=IDENTITY_CHANGED_HOLD\n'
+            exit 0
+          fi
+          if ! /usr/bin/env -i PATH=/nonexistent HOME="$tmp" TMPDIR="$tmp" LC_ALL=C \
+            "$d/usr/bin/swift-frontend" -version > version.txt 2>&1; then
+            printf 'DUO_CLT phase=VERSION outcome=VERSION_COMMAND_FAILED no_product=YES\n'
+            exit 1
+          fi
+          if [[ "$before" != "$(identity)" ]]; then
+            printf 'DUO_CLT phase=VERSION outcome=IDENTITY_CHANGED_HOLD\n'
+            exit 1
+          fi
+          version=$(/usr/bin/sed -nE 's/^Apple Swift version ([0-9]+\.[0-9]+(\.[0-9]+)?)[[:space:]].*$/\1/p' version.txt)
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || ! /usr/bin/grep -Eq '^Target: arm64-apple-macosx' version.txt; then
+            printf 'DUO_CLT phase=VERSION outcome=VERSION_OUTPUT_UNEXPECTED no_product=YES\n'
+            exit 1
+          fi
+          printf 'DUO_CLT phase=VERSION outcome=VERSION_OBSERVED swift=%s target=arm64-macos scope=FRONTEND_VERSION_ONLY no_product=YES\n' "$version"
