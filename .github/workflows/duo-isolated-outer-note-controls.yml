@@ -1,0 +1,74 @@
+name: Duo isolated Linux outer and note controls
+on:
+  push:
+    branches: [codex/duo-provision-273-ci]
+    paths: [.github/workflows/duo-isolated-outer-note-controls.yml]
+permissions: {}
+concurrency:
+  group: duo-isolated-outer-note-controls
+  cancel-in-progress: false
+jobs:
+  fixture:
+    if: >-
+      github.repository == 'jinzhx2026/duo-cloud-ci' && github.event.repository.private == false &&
+      github.ref == 'refs/heads/codex/duo-provision-273-ci' && github.run_attempt == '1' &&
+      github.event.created == false && github.event.deleted == false && github.event.forced == false &&
+      github.event.before == 'c8aca1689093fa2ad527288dd16b4c31d8381f21' && github.event.head_commit.message == 'Run isolated P0 outer result and E02 annotation controls'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Replay exact isolated fixtures
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          unset GH_TOKEN GITHUB_TOKEN || :
+          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+          t=$(mktemp -d)
+          trap 'rm -rf -- "$t"' EXIT
+          cd "$t"
+          test "$(uname -m)" = x86_64
+          src=d6e885dfa7f154501ddc4c7901b51fdd0f3b4e00
+          git init -q source
+          timeout 100s git -C source -c credential.helper= fetch -q --no-tags --depth=1 https://github.com/jinzhx2026/duo-reader.git "$src" >fetch.log 2>&1
+          test "$(git -C source rev-parse "$src^{commit}")" = "$src"
+          mkdir fixtures
+          test "$(git -C source rev-parse "$src:ci/p0-page2-font-unfold-draft/outer_case.py")" = d38c46707021d817d75f9897aee63b3ceb088e0f
+          test "$(git -C source cat-file -t "$src:ci/p0-page2-font-unfold-draft/outer_case.py")" = blob
+          git -C source show "$src:ci/p0-page2-font-unfold-draft/outer_case.py" > "fixtures/outer_case.py"
+          test "$(git -C source rev-parse "$src:ci/p0-page2-font-unfold-draft/OUTER_CASE_CONTROLS.py")" = 99804920c98cfa154c1976635ede4d1dc669a200
+          test "$(git -C source cat-file -t "$src:ci/p0-page2-font-unfold-draft/OUTER_CASE_CONTROLS.py")" = blob
+          git -C source show "$src:ci/p0-page2-font-unfold-draft/OUTER_CASE_CONTROLS.py" > "fixtures/OUTER_CASE_CONTROLS.py"
+          test "$(git -C source rev-parse "$src:ci/e02-canvas-atlas-return-review-draft/AnnotationSnapshotReview.swift")" = 8f5dd549b3b202ff77a48c29b2c4d305cfa636d2
+          test "$(git -C source cat-file -t "$src:ci/e02-canvas-atlas-return-review-draft/AnnotationSnapshotReview.swift")" = blob
+          git -C source show "$src:ci/e02-canvas-atlas-return-review-draft/AnnotationSnapshotReview.swift" > "fixtures/AnnotationSnapshotReview.swift"
+          printf 'DUO_TEST stage=PIN result=PASS files=3\n'
+          status=0
+          if (cd fixtures && timeout 25s python3 -I -B OUTER_CASE_CONTROLS.py > "$t/python.log" 2>&1) && [ "$(cat "$t/python.log")" = P0_OUTER_RESULT_CONTROLS=20 ]; then
+            printf 'DUO_TEST stage=P0_FIXTURE result=PASS checks=20 scope=SYNTHETIC_XCRESULT_ONLY\n'
+          else
+            printf 'DUO_TEST stage=P0_FIXTURE result=FAIL\n'; status=1
+          fi
+          image=docker.io/library/swift@sha256:dea1cda968f50709f8a40d68efc84248c2402a12ec03bf2b0ca76cbafc939a39
+          timeout 160s docker pull -q "$image" >image.log 2>&1
+          timeout 135s docker run --rm -i --pull=never --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges --user "$(id -u):$(id -g)" \
+            --tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777,size=512m \
+            --mount "type=bind,src=$PWD/fixtures,dst=/fixtures,readonly" --workdir /fixtures \
+            -e HOME=/tmp -e CLANG_MODULE_CACHE_PATH=/tmp/module-cache "$image" /bin/bash -se <<'SWIFT'
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          swiftc --version > /tmp/toolchain
+          grep -Eq 'Swift version 6\.4\.3([[:space:]]|$)' /tmp/toolchain
+          grep -Eq '^Target: x86_64-.*linux' /tmp/toolchain
+          printf 'DUO_TEST stage=E02_VERSION swift=6.4.3 platform=linux-x86_64 result=PASS\n'
+          if ! timeout 95s swiftc -parse-as-library -swift-version 5 -module-cache-path /tmp/module-cache AnnotationSnapshotReview.swift -o /tmp/check > /tmp/compile.log 2>&1; then
+            printf 'DUO_TEST stage=E02_COMPILE result=FAIL\n'; exit 1
+          fi
+          printf 'DUO_TEST stage=E02_COMPILE result=PASS\n'
+          if ! timeout 25s /tmp/check > /tmp/fixture.log 2>&1 || [ "$(cat /tmp/fixture.log)" != E02_ANNOTATION_SNAPSHOT_EXACT_OK=10 ]; then
+            printf 'DUO_TEST stage=E02_FIXTURE result=FAIL\n'; exit 1
+          fi
+          printf 'DUO_TEST stage=E02_FIXTURE result=PASS checks=10 scope=FOUNDATION_ONLY\n'
+          SWIFT
+          exit "$status"
