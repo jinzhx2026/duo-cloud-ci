@@ -1,0 +1,58 @@
+name: Duo public Quartz session capability precheck
+on:
+  push:
+    branches: [codex/duo-provision-273-ci]
+    paths: [.github/workflows/duo-free-xcode27-gui-session-metadata.yml]
+permissions: {}
+concurrency:
+  group: duo-free-xcode27-gui-session-metadata
+  cancel-in-progress: false
+jobs:
+  quartz-session-metadata:
+    if: >-
+      github.repository == 'jinzhx2026/duo-cloud-ci' && github.event.repository.private == false &&
+      github.ref == 'refs/heads/codex/duo-provision-273-ci' && github.run_attempt == '1' &&
+      github.event.created == false && github.event.deleted == false && github.event.forced == false &&
+      github.event.before == '115f356b323e607c375cfc7e7abbe5c189c0385e' && github.event.head_commit.message == 'Check Quartz session availability for Duo read-only posture observation'
+    runs-on: xcode-27
+    timeout-minutes: 2
+    steps:
+      - name: Read Quartz session availability without opening a GUI
+        shell: /bin/bash --noprofile --norc -e {0}
+        run: |
+          set +x
+          set -euo pipefail
+          export LC_ALL=C
+          if [[ "${RUNNER_ENVIRONMENT:-}" != github-hosted || "${RUNNER_OS:-}" != macOS || "${RUNNER_ARCH:-}" != ARM64 ]]; then
+            printf 'DUO_GUI phase=RUNNER outcome=IDENTITY_HOLD\n'
+            exit 0
+          fi
+          if [[ -L /usr/bin/osascript || ! -f /usr/bin/osascript ]] || ! /usr/bin/codesign --verify --strict -R='anchor apple' /usr/bin/osascript >/dev/null 2>&1; then
+            printf 'DUO_GUI phase=TOOL outcome=APPLE_SYSTEM_TOOL_UNVERIFIED\n'
+            exit 0
+          fi
+          if observation=$(/usr/bin/osascript -l JavaScript 2>/dev/null <<'JXA'
+          ObjC.import('Foundation');
+          ObjC.import('CoreGraphics');
+          const d = $.CGSessionCopyCurrentDictionary();
+          if (d === null || d === undefined)
+            'NULL_SESSION';
+          else if (typeof d.isNil !== 'function')
+            'BRIDGE_UNKNOWN';
+          else if (d.isNil())
+            'NULL_SESSION';
+          else if (d.isKindOfClass($.NSDictionary))
+            'QUARTZ_DICTIONARY_PRESENT';
+          else
+            'BRIDGE_UNKNOWN';
+          JXA
+          ); then
+            case "$observation" in
+              NULL_SESSION|QUARTZ_DICTIONARY_PRESENT|BRIDGE_UNKNOWN)
+                printf 'DUO_GUI phase=API outcome=%s scope=QUARTZ_SESSION_ONLY no_xcode=YES no_ui=YES no_product=YES\n' "$observation"
+                ;;
+              *) printf 'DUO_GUI phase=API outcome=UNCLASSIFIED_HOLD\n' ;;
+            esac
+          else
+            printf 'DUO_GUI phase=API outcome=BRIDGE_EXECUTION_HOLD\n'
+          fi
