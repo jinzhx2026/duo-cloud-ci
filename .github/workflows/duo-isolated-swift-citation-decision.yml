@@ -1,0 +1,114 @@
+name: Duo isolated Linux Swift citation decision semantics
+on:
+  push:
+    branches:
+      - codex/duo-provision-273-ci
+    paths:
+      - .github/workflows/duo-isolated-swift-citation-decision.yml
+permissions: {}
+jobs:
+  citation-decision:
+    if: >
+      github.repository == 'jinzhx2026/duo-cloud-ci' && github.event.repository.private == false &&
+      github.ref == 'refs/heads/codex/duo-provision-273-ci' && github.run_attempt == '1' &&
+      github.event.created == false && github.event.deleted == false && github.event.forced == false &&
+      github.event.before == '033c9374b87297952313a37d8974bd4a5fd6c4d3' && github.event.head_commit.message == 'Run isolated Swift citation decision semantics fixture'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Prepare exact inputs and run one isolated Swift binary
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          unset GH_TOKEN GITHUB_TOKEN || :
+          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+          stage=ENV_HOST
+          work=$(mktemp -d)
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_SWIFT stage=%s result=FAIL\n" "$stage"; fi; rm -rf -- "$work"; exit "$rc"' EXIT
+          cd "$work"
+          for tool in git python3 timeout docker; do
+            command -v "$tool" >/dev/null || { printf 'DUO_SWIFT host_tool_missing=%s\n' "$tool"; exit 1; }
+          done
+          test "$(uname -m)" = x86_64
+          printf 'DUO_SWIFT stage=ENV_HOST result=PASS\n'
+          stage=FETCH
+          git init -q source
+          timeout 120s git -C source -c credential.helper= fetch -q --no-tags --depth=1 https://github.com/jinzhx2026/duo-reader.git c9e24459df08dfb09ebe3dbe7236542be62f48cb b0a0385b59f49f21a5b5cb6e4ca7fd9bf41c959d > fetch.log 2>&1
+          stage=PIN
+          timeout 50s python3 - > pin.log 2>&1 <<'PY'
+          from pathlib import Path, PurePosixPath
+          import subprocess
+          pkg='c9e24459df08dfb09ebe3dbe7236542be62f48cb'; base='b0a0385b59f49f21a5b5cb6e4ca7fd9bf41c959d'
+          def git(*a):
+              return subprocess.check_output(['git','-C','source',*a])
+          for commit in (pkg,base):
+              assert git('rev-parse',commit+'^{commit}').decode().strip()==commit
+          for commit,folder,items in (
+              (pkg,'packages',{"ci/f04-decision-semantic-host-draft/prepare_inputs.py":"a925b6e567a6e79bf18a952ea9f5e70ddcb41d02","ci/f04-decision-semantic-host-draft/F04DecisionSemanticChecks.swift":"e5680a6ad0f5f85c6af086a818c1ea3c8fe2a8b5","ci/f04-group-release-current-rebind-draft/recipe.json":"83a6a65173c8015f72bfd7b3d9172ae4f1685fc3"}),
+              (base,'frozen',{"DuoReader/CitationReview.swift":"0ef0b53816dbef37132516bf0026410427b60ac6","DuoReader/CitationDecision.swift":"7c6a635c9510b3923a0820953790599485fa18ee","DuoReader/AtlasPresentation.swift":"68f49d5185bc205558c758e2d5f1a319be51cd34","ci/e01-strict-citation-group-draft/recipe.json":"aabadc00943dfdf223a7b24615e43b71407f19a1","ci/AtlasOverlayProbe.swift":"fe49a19a8f0ca8e19fd45cc9ebaa765a48f3ed26","ci/DecisionProbe.swift":"1ce335b1c0847b89e069349e7e6ea7412edf1c2c","ci/f04-decision-failclosed-draft/DecisionFailClosedTests.swift":"dac22d4505addfb4e7051e5bb9a7f55d3aacc11e"})):
+              for path,want in items.items():
+                  pp=PurePosixPath(path)
+                  assert pp.as_posix()==path and not pp.is_absolute() and '..' not in pp.parts
+                  obj=commit+':'+path
+                  assert git('rev-parse',obj).decode().strip()==want
+                  assert git('cat-file','-t',want).strip()==b'blob'
+                  out=Path(folder)/path
+                  out.parent.mkdir(parents=True,exist_ok=True)
+                  out.write_bytes(git('show',obj))
+          PY
+          printf 'DUO_SWIFT stage=PIN result=PASS\n'
+          stage=SOURCE_PREP
+          timeout 40s python3 -I -B - > decision-prep.log 2>&1 <<'STAGE'
+          from pathlib import Path
+          import hashlib, runpy
+          pkg=Path("packages").resolve()
+          fixture=pkg/"ci/f04-decision-semantic-host-draft"
+          exports=runpy.run_path(str(fixture/"prepare_inputs.py"),run_name="f04_frozen")
+          buffers=exports["prepare"](Path("frozen").resolve(),pkg/"ci/f04-group-release-current-rebind-draft",fixture)
+          pins={"F04DecisionSemanticInputs.swift":"06c4ae4c407b56e3380249283c9268923bb19027","F04DecisionSemanticChecks.swift":"e5680a6ad0f5f85c6af086a818c1ea3c8fe2a8b5"}
+          assert type(buffers) is dict and set(buffers)==set(pins)
+          out=Path("decision")
+          out.mkdir(mode=0o700,exist_ok=False)
+          for name,want in pins.items():
+              b=buffers[name].encode("utf-8",errors="strict")
+              assert hashlib.sha1(b"blob "+str(len(b)).encode()+b"\0"+b).hexdigest()==want
+              p=out/name
+              with p.open("xb") as f:
+                  f.write(b)
+              assert p.read_bytes()==b
+          STAGE
+          test "$(find decision -maxdepth 1 -type f | wc -l)" -eq 2
+          printf 'DUO_SWIFT stage=SOURCE_PREP result=PASS f04_files=2\n'
+          stage=IMAGE_FETCH
+          image='docker.io/library/swift@sha256:dea1cda968f50709f8a40d68efc84248c2402a12ec03bf2b0ca76cbafc939a39'
+          timeout 120s docker pull "$image" > image.log 2>&1
+          printf 'DUO_SWIFT stage=IMAGE_FETCH result=PASS\n'
+          stage=BINARIES
+          run_check() {
+            local name="$1" src="$2" expect="$3"; shift 3
+            timeout 135s docker run --rm -i --pull=never --network=none --read-only --cap-drop=ALL \
+              --security-opt=no-new-privileges --user "$(id -u):$(id -g)" \
+              --tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777,size=512m \
+              --mount "type=bind,src=$PWD/$src,dst=/fixtures,readonly" --workdir /fixtures \
+              -e HOME=/tmp -e CLANG_MODULE_CACHE_PATH=/tmp/module-cache "$image" /bin/bash -se -- "$name" "$expect" "$@" <<'SWIFT'
+          set -euo pipefail
+          name="$1"; expect="$2"; shift 2
+          test "$(uname -m)" = x86_64
+          swiftc --version > /tmp/toolchain
+          grep -Eq 'Swift version 6\.4\.3([[:space:]]|$)' /tmp/toolchain
+          grep -Eq '^Target: x86_64-.*linux' /tmp/toolchain
+          printf 'DUO_SWIFT stage=%s_SWIFT_VERSION swift=6.4.3 platform=linux-x86_64 result=PASS\n' "$name"
+          if ! timeout 95s swiftc -swift-version 5 -parse-as-library -module-cache-path /tmp/module-cache "$@" -o /tmp/check > /tmp/compile.log 2>&1; then
+            printf 'DUO_SWIFT stage=%s_COMPILE result=FAIL\n' "$name"
+            exit 1
+          fi
+          printf 'DUO_SWIFT stage=%s_COMPILE result=PASS\n' "$name"
+          if ! timeout 25s /tmp/check > /tmp/fixture.log 2>&1 || [ "$(cat /tmp/fixture.log)" != "$expect" ]; then
+            printf 'DUO_SWIFT stage=%s_FIXTURE result=FAIL\n' "$name"
+            exit 1
+          fi
+          printf 'DUO_SWIFT stage=%s_FIXTURE result=PASS scope=FOUNDATION_ONLY\n' "$name"
+          SWIFT
+          }
+          run_check F04 decision F04_DECISION_SEMANTIC_CHECK_OK F04DecisionSemanticInputs.swift F04DecisionSemanticChecks.swift
