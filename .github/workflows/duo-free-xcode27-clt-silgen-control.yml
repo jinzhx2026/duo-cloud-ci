@@ -13,7 +13,7 @@ jobs:
       github.repository == 'jinzhx2026/duo-cloud-ci' && github.event.repository.private == false &&
       github.ref == 'refs/heads/codex/duo-provision-273-ci' && github.run_attempt == '1' &&
       github.event.created == false && github.event.deleted == false && github.event.forced == false &&
-      github.event.before == 'ba32be0ca04644c8ce59477880e171fe256af16d' && github.event.head_commit.message == 'Verify fixed synthetic IR on admitted standalone Apple 27.3 frontend'
+      github.event.before == 'e6be513376edeb33a8f7e834b478e32818f42ed8' && github.event.head_commit.message == 'Retry unallocated Apple 27.3 standalone synthetic IR preflight'
     runs-on: xcode-27
     timeout-minutes: 2
     steps:
