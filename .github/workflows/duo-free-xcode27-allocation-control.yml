@@ -13,7 +13,7 @@ jobs:
       github.repository == 'jinzhx2026/duo-cloud-ci' && github.event.repository.private == false &&
       github.ref == 'refs/heads/codex/duo-provision-273-ci' && github.run_attempt == '1' &&
       github.event.created == false && github.event.deleted == false && github.event.forced == false &&
-      github.event.before == '978e5aa4ce233be9f2656cb9005fe8eb2f1676a8' && github.event.head_commit.message == 'Compare public xcode 27 allocation without product or Xcode execution'
+      github.event.before == '2bc8713a8d92a56b1f004dfff6aaf10e131c7eba' && github.event.head_commit.message == 'Check evening public Xcode 27 runner capacity without project or tools'
     runs-on: xcode-27
     timeout-minutes: 2
     steps:
@@ -23,6 +23,10 @@ jobs:
           set +x
           set -euo pipefail
           export LC_ALL=C
+          if [[ "${RUNNER_ENVIRONMENT:-}" != github-hosted || "${RUNNER_OS:-}" != macOS || "${RUNNER_ARCH:-}" != ARM64 ]]; then
+            printf 'DUO_MAC_CONTROL requested=xcode-27 outcome=UNEXPECTED_RUNNER scope=OS_ONLY\n'
+            exit 1
+          fi
           arch=$(/usr/bin/uname -m)
           version=$(/usr/bin/sw_vers -productVersion)
           if [[ "$arch" != arm64 || ! "$version" =~ ^(26|27)\.[0-9]+(\.[0-9]+)?$ ]]; then
