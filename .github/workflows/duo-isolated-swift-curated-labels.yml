@@ -1,0 +1,105 @@
+name: Duo isolated Linux Swift curated note and shelf label fixtures
+on:
+  push:
+    branches:
+      - codex/duo-provision-273-ci
+    paths:
+      - .github/workflows/duo-isolated-swift-curated-labels.yml
+permissions: {}
+jobs:
+  curated-labels:
+    if: >
+      github.repository == 'jinzhx2026/duo-cloud-ci' && github.event.repository.private == false &&
+      github.ref == 'refs/heads/codex/duo-provision-273-ci' && github.run_attempt == '1' &&
+      github.event.created == false && github.event.deleted == false && github.event.forced == false &&
+      github.event.before == '898dfe32684ddcca68c0f2cfa61940b4e084037a' && github.event.head_commit.message == 'Run isolated Swift curated note and shelf label fixtures'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Prepare exact inputs and run two independent Swift binaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          unset GH_TOKEN GITHUB_TOKEN || :
+          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+          stage=ENV_HOST
+          work=$(mktemp -d)
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_SWIFT stage=%s result=FAIL\n" "$stage"; fi; rm -rf -- "$work"; exit "$rc"' EXIT
+          cd "$work"
+          for tool in git python3 timeout docker; do
+            command -v "$tool" >/dev/null || { printf 'DUO_SWIFT host_tool_missing=%s\n' "$tool"; exit 1; }
+          done
+          test "$(uname -m)" = x86_64
+          printf 'DUO_SWIFT stage=ENV_HOST result=PASS\n'
+          stage=FETCH
+          git init -q source
+          timeout 120s git -C source -c credential.helper= fetch -q --no-tags --depth=1 https://github.com/jinzhx2026/duo-reader.git 4108f330d3174a22f50f897bb7238f95ed3a7b83 b0d388160952fb7709cb4bf60300d8ce75cc0b27 > fetch.log 2>&1
+          stage=PIN
+          timeout 50s python3 - > pin.log 2>&1 <<'PY'
+          from pathlib import Path, PurePosixPath
+          import subprocess
+          pkg='4108f330d3174a22f50f897bb7238f95ed3a7b83'; base='b0d388160952fb7709cb4bf60300d8ce75cc0b27'
+          def git(*a):
+              return subprocess.check_output(['git','-C','source',*a])
+          for commit in (pkg,base):
+              assert git('rev-parse',commit+'^{commit}').decode().strip()==commit
+          for commit,folder,items in (
+              (pkg,'packages',{"ci/d03-compact-collision-draft/prepare_swift_fixture.py":"70863ecec641818279220a1fe3c1a622e9053a86","ci/d03-compact-collision-draft/recipe.json":"2d1f4207c7b8bdf2e83917e823c3a92907781654","ci/d03-compact-collision-draft/selected.json":"740d8acf0849130be8ce33dd1c5f1f7d2606ce2f","ci/d03-compact-collision-draft/D03CompactCollisionChecks.swift":"2c2aad745175344434b9ebde70a9d1f0d7c962eb","ci/a08-save-admission-host-draft/prepare_inputs.py":"5b5dde0a43997cda5e74bf3795043d7a05f2e32e","ci/a08-save-admission-host-draft/CuratedNoteSaveAdmissionChecks.swift":"1797a79b034ef2c6de13308a6334b15da96afbad","ci/a08-curated-source-current-rebind-draft/recipe.json":"51d141c4fa5d0893e06cbe5ec38760ba520cd373"}),
+              (base,'frozen',{"DuoReader/LibraryView.swift":"73ee907b5a7f391022f3b0da3a3c312057e6f882","DuoReader/CollectionStore.swift":"523db497f38d35e92b6376ee8553f51204928efb","DuoReader/LibraryCatalog.swift":"3b810af6b28a4721ce1141bb4d038b622b616139","ci/d03-live-reduction-draft/live-reduction.patch":"159d98cdc89ea10aaca47251bb585284ed904afd","ci/e01-final-available-dependency-draft/manifest.json":"105db0468f8abc57fbdf2b27a6072df788eeec96","ci/e01-verified-atlas-read-owner-draft/recipe.json":"27d333f537e724416b06691ca1eb0ef48bdf3344","ci/e01-direct-atlas-note-owner-draft/recipe.json":"427f9a78964dd59792a72fa9361962df37066ae3","ci/owned-opening-preview-draft/recipe.json":"6fcb10486709a3cb9f4535c25a7450cba5eae764","ci/owned-shelf-display-admission-draft/recipe.json":"d5b5205a33352194f070c3b3ca9979bdee089960","ci/owned-pdf-shelf-display-draft/recipe.json":"ed668ba4868566946fad565daa772643ba22b743","DuoReader/ReaderScreen.swift":"407216f2160bffe7c68f966f095d2d1c977b1992","DuoReader/ReadingRecord.swift":"fd912b6e91bb853492c786a1d42407eb2593cd69","DuoReader/LibraryTexts.swift":"a23da62f5e8fdc6b1e89899b8347fa7d6cf6dcd4","DuoReader/ReadingWindow.swift":"df8464470469fd4fa812c326450d657ce5c6f25c","DuoReader/ReaderLayout.swift":"4672ad29ff316274d0978520928bb2db875239a4","ci/e07-audio-typed-delta-draft/manifest.json":"179d8a2f2d4cc80d60ce7a66d3747f5b6707b65b","ci/a06-auto-flow-points-draft/recipe.json":"302ba027d223c9798f286d6ac51a3f249c8f0324","ci/owned-reader-note-typed-draft/recipe.json":"ec698d56f6ab064eff8a4d0a4081955183247297","ci/lamp-turn-ack-draft/recipe.json":"7ec316b37982135f1afb3131fc3ec71203f09221","ci/a08-stale-quote-draft/StaleCuratedNoteTests.swift":"b60bd0b15d4a1b5cbae3ce659684afb8afb43c13"})):
+              for path,want in items.items():
+                  pp=PurePosixPath(path)
+                  assert pp.as_posix()==path and not pp.is_absolute() and '..' not in pp.parts
+                  obj=commit+':'+path
+                  assert git('rev-parse',obj).decode().strip()==want
+                  assert git('cat-file','-t',want).strip()==b'blob'
+                  out=Path(folder)/path
+                  out.parent.mkdir(parents=True,exist_ok=True)
+                  out.write_bytes(git('show',obj))
+          PY
+          printf 'DUO_SWIFT stage=PIN result=PASS\n'
+          stage=SOURCE_PREP
+          timeout 40s python3 -I -B packages/ci/d03-compact-collision-draft/prepare_swift_fixture.py frozen labels > labels-prep.log 2>&1
+          timeout 40s python3 -I -B packages/ci/a08-save-admission-host-draft/prepare_inputs.py frozen packages/ci/a08-curated-source-current-rebind-draft --stage curated > curated-prep.log 2>&1
+          test "$(find labels -maxdepth 1 -type f | wc -l)" -eq 2
+          test "$(find curated -maxdepth 1 -type f | wc -l)" -eq 6
+          printf 'DUO_SWIFT stage=SOURCE_PREP result=PASS d03_files=2 a08_files=6\n'
+          stage=IMAGE_FETCH
+          image='docker.io/library/swift@sha256:dea1cda968f50709f8a40d68efc84248c2402a12ec03bf2b0ca76cbafc939a39'
+          timeout 120s docker pull "$image" > image.log 2>&1
+          printf 'DUO_SWIFT stage=IMAGE_FETCH result=PASS\n'
+          stage=BINARIES
+          run_check() {
+            local name="$1" src="$2" expect="$3"; shift 3
+            timeout 135s docker run --rm -i --pull=never --network=none --read-only --cap-drop=ALL \
+              --security-opt=no-new-privileges --user "$(id -u):$(id -g)" \
+              --tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777,size=512m \
+              --mount "type=bind,src=$PWD/$src,dst=/fixtures,readonly" --workdir /fixtures \
+              -e HOME=/tmp -e CLANG_MODULE_CACHE_PATH=/tmp/module-cache "$image" /bin/bash -se -- "$name" "$expect" "$@" <<'SWIFT'
+          set -euo pipefail
+          name="$1"; expect="$2"; shift 2
+          test "$(uname -m)" = x86_64
+          swiftc --version > /tmp/toolchain
+          grep -Eq 'Swift version 6\.4\.3([[:space:]]|$)' /tmp/toolchain
+          grep -Eq '^Target: x86_64-.*linux' /tmp/toolchain
+          printf 'DUO_SWIFT stage=%s_SWIFT_VERSION swift=6.4.3 platform=linux-x86_64 result=PASS\n' "$name"
+          if ! timeout 95s swiftc -swift-version 5 -parse-as-library -module-cache-path /tmp/module-cache "$@" -o /tmp/check > /tmp/compile.log 2>&1; then
+            printf 'DUO_SWIFT stage=%s_COMPILE result=FAIL\n' "$name"
+            exit 1
+          fi
+          printf 'DUO_SWIFT stage=%s_COMPILE result=PASS\n' "$name"
+          if ! timeout 25s /tmp/check > /tmp/fixture.log 2>&1 || [ "$(cat /tmp/fixture.log)" != "$expect" ]; then
+            printf 'DUO_SWIFT stage=%s_FIXTURE result=FAIL\n' "$name"
+            exit 1
+          fi
+          printf 'DUO_SWIFT stage=%s_FIXTURE result=PASS scope=FOUNDATION_ONLY\n' "$name"
+          SWIFT
+          }
+          run_check D03 labels 'D03 pure compact collision helper: 21 cases passed' D03CompactCollisionHelper.swift D03CompactCollisionChecks.swift > labels.log 2>&1 & a=$!
+          run_check A08 curated A08_CURATED_SAVE_ADMISSION_CHECK_OK CuratedNoteQuote.swift ReadingRecord.swift LibraryTexts.swift ReadingWindow.swift ReaderLayout.swift CuratedNoteSaveAdmissionChecks.swift > curated.log 2>&1 & b=$!
+          failed=0
+          for pid in "$a" "$b"; do wait "$pid" || failed=1; done
+          for log in labels.log curated.log; do
+            grep -E '^DUO_SWIFT stage=(D03|A08)_(SWIFT_VERSION|COMPILE|FIXTURE) (swift=6\.4\.3 platform=linux-x86_64 )?result=(PASS|FAIL)( scope=FOUNDATION_ONLY)?$' "$log" || :
+          done
+          exit "$failed"
