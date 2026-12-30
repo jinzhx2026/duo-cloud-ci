@@ -1,0 +1,49 @@
+name: Duo isolated Bitrise Build Hub M6 root observation
+on:
+  push:
+    branches: [codex/duo-provision-273-ci]
+    paths: [.github/workflows/duo-bitrise-build-hub-pilot.yml]
+permissions: {}
+concurrency:
+  group: duo-bitrise-build-hub-pilot
+  cancel-in-progress: false
+jobs:
+  root-control:
+    if: >-
+      github.repository == 'jinzhx2026/duo-cloud-ci' && github.event.repository.private == false &&
+      github.ref == 'refs/heads/codex/duo-provision-273-ci' && github.run_attempt == '1' &&
+      github.event.created == false && github.event.deleted == false && github.event.forced == false &&
+      github.event.before == 'cf4fff73fc0e7b4747c025bac4b4eedf2afc1beb' && github.event.head_commit.message == 'Observe isolated Bitrise Build Hub M6 Xcode 27.3 root'
+    runs-on: [bitrise-runner-duo-ci-273-pilot, 'image:osx-tahoe-27', 'machine_type:g2.mac.m6.6c-14g']
+    timeout-minutes: 2
+    steps:
+      - name: Read access metadata only, never start Xcode or access product
+        shell: /bin/bash --noprofile --norc -e {0}
+        run: |
+          set +x
+          set -euo pipefail
+          export LC_ALL=C
+          if [[ $(/usr/bin/uname -s) != Darwin || $(/usr/bin/uname -m) != arm64 ]]; then printf 'DUO_ROOT phase=HOST outcome=NOT_DARWIN_ARM64_HOLD\n'; exit 0; fi
+          printf 'DUO_ROOT phase=HOST outcome=DARWIN_ARM64_ALLOCATED\n'
+          for path in / /Applications /Applications/Xcode-27.3.0.app /Applications/Xcode-27.3.0.app/Contents /Applications/Xcode-27.3.0.app/Contents/Developer; do
+            case "$path" in
+              /) phase=ROOT ;;
+              /Applications) phase=APPLICATIONS ;;
+              *.app) phase=BUNDLE ;;
+              */Contents) phase=CONTENTS ;;
+              */Developer) phase=DEVELOPER ;;
+            esac
+            if [[ -L "$path" || ! -d "$path" ]]; then printf 'DUO_ROOT phase=%s outcome=NOT_PHYSICAL_HOLD\n' "$phase"; exit 0; fi
+            if ! row=$(/usr/bin/stat -f '%u %p' "$path"); then printf 'DUO_ROOT phase=%s outcome=STAT_HOLD\n' "$phase"; exit 0; fi
+            read -r owner mode extra <<< "$row"
+            if [[ ! $owner =~ ^[0-9]+$ || ! $mode =~ ^[0-7]{3,8}$ || -n $extra ]]; then
+              printf 'DUO_ROOT phase=%s outcome=METADATA_HOLD\n' "$phase"; exit 0
+            fi
+            if [[ "$owner" != 0 ]]; then printf 'DUO_ROOT phase=%s outcome=NON_ROOT_HOLD\n' "$phase"; exit 0; fi
+            if (( (8#$mode & 0002) != 0 )); then printf 'DUO_ROOT phase=%s outcome=WORLD_WRITE_HOLD\n' "$phase"; exit 0; fi
+            if (( (8#$mode & 0020) != 0 )); then printf 'DUO_ROOT phase=%s outcome=GROUP_WRITE_HOLD\n' "$phase"; exit 0; fi
+            if ! listing=$(/bin/ls -lde "$path"); then printf 'DUO_ROOT phase=%s outcome=ACL_QUERY_HOLD\n' "$phase"; exit 0; fi
+            if [[ $listing == *$'\n'* ]]; then printf 'DUO_ROOT phase=%s outcome=EXTENDED_ACL_HOLD\n' "$phase"; exit 0; fi
+            printf 'DUO_ROOT phase=%s outcome=METADATA_OBSERVED\n' "$phase"
+          done
+          printf 'DUO_ROOT phase=END outcome=METADATA_ONLY no_xcode=YES no_product=YES\n'
