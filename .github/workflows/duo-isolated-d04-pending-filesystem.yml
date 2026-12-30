@@ -1,0 +1,57 @@
+name: Duo isolated D04 pending filesystem
+on:
+  push:
+    branches: [codex/duo-provision-273-ci]
+    paths: [.github/workflows/duo-isolated-d04-pending-filesystem.yml]
+permissions: {}
+concurrency:
+  group: duo-isolated-d04-pending-filesystem
+  cancel-in-progress: false
+jobs:
+  pending-filesystem:
+    if: >-
+      github.repository == 'jinzhx2026/duo-cloud-ci' && github.event.repository.private == false &&
+      github.ref == 'refs/heads/codex/duo-provision-273-ci' && github.run_attempt == '1' &&
+      github.event.created == false && github.event.deleted == false && github.event.forced == false &&
+      github.event.before == 'a001a7b7ae37c5fd720971bebe339a1bce235bff' && github.event.head_commit.message == 'Run isolated D04 pending filesystem experiment'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Verify synthetic directory fixture and execute private temp root
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          unset GH_TOKEN GITHUB_TOKEN || :
+          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+          work=$(mktemp -d)
+          trap 'rm -rf -- "$work"' EXIT
+          stage=FETCH
+          trap 'rc=$?; printf "DUO_PENDING_FS stage=%s result=FAIL\n" "$stage"; exit "$rc"' ERR
+          cd "$work"
+          test "$(uname -s)" = Linux
+          test "${RUNNER_ENVIRONMENT:-}" = github-hosted
+          git init -q source
+          timeout 80s git -C source -c credential.helper= fetch -q --no-tags --depth=1 https://github.com/jinzhx2026/duo-reader.git a1798e1cef68c20059a5f98b742a33fd9834f463 >fetch.log 2>&1
+          stage=PIN
+          timeout 15s python3 -I -B - <<'PY'
+          from pathlib import Path
+          import hashlib,subprocess
+          commit='a1798e1cef68c20059a5f98b742a33fd9834f463'
+          def get(path,expected):
+              q=commit+':'+path
+              cmd=['git','--no-replace-objects','-C','source']
+              assert subprocess.check_output(cmd+['rev-parse',q]).decode().strip()==expected
+              b=subprocess.check_output(cmd+['show',q])
+              assert hashlib.sha1(b'blob '+str(len(b)).encode()+b'\0'+b).hexdigest()==expected
+              return b
+          base='ci/d04-strict-admission-rejection-draft/'
+          get('DuoReader/CollectionStore.swift','523db497f38d35e92b6376ee8553f51204928efb')
+          get(base+'README.md','013f77b9596d85a38b7ba0af713c70cdfae7242f')
+          get(base+'PENDING_FILESYSTEM.review.md','cb94ceaeb6a497bf9dc7d9ca459065c282c1067b')
+          Path('fixture.py').write_bytes(get(base+'PendingFilesystemFixture.py','0db694f285ac4cefdc15f39fd0abfa7eb8acb763'))
+          PY
+          printf 'DUO_PENDING_FS stage=PIN result=PASS pinned_inputs=4\n'
+          stage=FIXTURE
+          test "$(timeout 45s python3 -I -B fixture.py)" = "D04 PRIVATE PENDING FILESYSTEM FIXTURE OK"
+          printf 'DUO_PENDING_FS stage=FIXTURE result=PASS scope=SYNTHETIC_PRIVATE_ROOT_DESCRIPTOR_AND_INODE_ONLY\n'
