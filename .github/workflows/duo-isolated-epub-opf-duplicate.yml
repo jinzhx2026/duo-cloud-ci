@@ -1,0 +1,89 @@
+name: Duo isolated EPUB manifest duplicate ID
+on:
+  push:
+    branches: [codex/duo-provision-273-ci]
+    paths: [.github/workflows/duo-isolated-epub-opf-duplicate.yml]
+permissions: {}
+concurrency:
+  group: duo-isolated-epub-opf-duplicate
+  cancel-in-progress: false
+jobs:
+  epub-xml:
+    if: >-
+      github.repository == 'jinzhx2026/duo-cloud-ci' && github.event.repository.private == false &&
+      github.ref == 'refs/heads/codex/duo-provision-273-ci' && github.run_attempt == '1' &&
+      github.event.created == false && github.event.deleted == false && github.event.forced == false &&
+      github.event.before == '174a8977da0c1857a7d385ed4c5d752adc227c84' && github.event.head_commit.message == 'Run isolated EPUB manifest duplicate ID correction'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Compare stock and corrected OPF duplicate-manifest behavior
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          unset GH_TOKEN GITHUB_TOKEN || :
+          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+          t=$(mktemp -d)
+          stage=FETCH
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_OPF_DUPLICATE stage=%s result=FAIL\n" "$stage"; fi; rm -rf -- "$t"; exit "$rc"' EXIT
+          cd "$t"
+          test "$(uname -m)" = x86_64
+          git init -q source
+          timeout 100s git -C source -c credential.helper= fetch -q --no-tags --depth=1 https://github.com/jinzhx2026/duo-reader.git 7f2f7b4becb022a8a54ecc250c5069d2f6df10a3 >fetch.log 2>&1
+          timeout 100s git -C source -c credential.helper= fetch -q --no-tags --depth=1 https://github.com/jinzhx2026/duo-reader.git dc103a55e93130cdd26815cec3c267a551e0ae94 >base.log 2>&1
+          mkdir audited
+          stage=PIN
+          timeout 25s python3 -I -B - >pin.log 2>&1 <<'PY'
+          from pathlib import Path
+          import hashlib,subprocess
+          commit='7f2f7b4becb022a8a54ecc250c5069d2f6df10a3'
+          base='dc103a55e93130cdd26815cec3c267a551e0ae94'
+          def get(ref,p,h):
+              q=ref+':'+p
+              cmd=['git','--no-replace-objects','-C','source']
+              assert subprocess.check_output(cmd+['rev-parse',q]).decode().strip()==h
+              b=subprocess.check_output(cmd+['show',q])
+              assert hashlib.sha1(b'blob '+str(len(b)).encode()+b'\0'+b).hexdigest()==h
+              return b
+          root='ci/epub-opf-duplicate-manifest-draft/'
+          files={'recipe.json':'86c76dfa60c10f613d34aacdd92cbc72dfa65caa','OPFDuplicateManifestFixtures.swift':'0099400c9fc5957a800bff15421c167378c66a4f','prepare.py':'6927afb53bbccf666ae4fb7d6b89b7dff460be91'}
+          for p,h in files.items(): (Path('audited')/p).write_bytes(get(commit,root+p,h))
+          for ref in [base,commit]:
+              get(ref,'DuoReader/ImportedBook.swift','e757f01a711ec3d12bb3e1ad4411a9ee1a22af7d')
+              get(ref,'ci/epub-d09/build_fixture.py','687f258f4c7598825a9421c3619fb394af18f0a2')
+          PY
+          timeout 30s python3 -I -B audited/prepare.py source fixtures >prepare.log 2>&1
+          test "$(cat prepare.log)" = DUO_OPF_DUPLICATE_MANIFEST_PREPARED
+          printf 'DUO_OPF_DUPLICATE stage=PIN result=PASS compile_units=1 exact_inputs=5 stock_and_candidate=1\n'
+          stage=IMAGE
+          image=docker.io/library/swift@sha256:dea1cda968f50709f8a40d68efc84248c2402a12ec03bf2b0ca76cbafc939a39
+          timeout 160s docker pull -q "$image" >image.log 2>&1
+          stage=ISOLATED
+          timeout 175s docker run --rm -i --pull=never --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges --user "$(id -u):$(id -g)" \
+            --tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777,size=512m \
+            --mount "type=bind,src=$PWD/fixtures,dst=/fixtures,readonly" --workdir /fixtures \
+            -e HOME=/tmp -e CLANG_MODULE_CACHE_PATH=/tmp/module-cache "$image" /bin/bash -se <<'SWIFT'
+          set -euo pipefail
+          stage=VERSION
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_OPF_DUPLICATE stage=%s result=FAIL\n" "$stage"; fi; exit "$rc"' EXIT
+          test "$(uname -m)" = x86_64
+          swiftc --version > /tmp/toolchain
+          grep -Eq 'Swift version 6\.4\.3([[:space:]]|$)' /tmp/toolchain
+          grep -Eq '^Target: x86_64-.*linux' /tmp/toolchain
+          printf 'DUO_OPF_DUPLICATE stage=VERSION swift=6.4.3 platform=linux-x86_64 result=PASS\n'
+          stage=COMPILE
+          timeout 110s swiftc -swift-version 5 -parse-as-library -module-cache-path /tmp/module-cache main.swift -o /tmp/fixed-fixture > /tmp/compile.log 2>&1
+          printf 'DUO_OPF_DUPLICATE stage=COMPILE result=PASS\n'
+          stage=FIXTURE
+          rc=0
+          timeout 25s /tmp/fixed-fixture /fixtures/book.opf > /tmp/output.log 2>&1 || rc=$?
+          if [ "$rc" -ne 0 ]; then
+            grep -Eo 'main\.swift:[0-9]+' /tmp/output.log | sort -u | head -8 || :
+            printf 'DUO_OPF_DUPLICATE fixture_exit=%s\n' "$rc"
+            exit "$rc"
+          fi
+          test "$(cat /tmp/output.log)" = DUO_OPF_DUPLICATE_MANIFEST_SOURCE_FIXTURE_OK
+          printf 'DUO_OPF_DUPLICATE stage=FIXTURE result=PASS scope=OPF_MANIFEST_DUPLICATE_NAMESPACE_ONLY\n'
+          SWIFT
