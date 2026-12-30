@@ -1,0 +1,330 @@
+name: Duo isolated EPUB XML appearance and category motion
+on:
+  push:
+    branches: [codex/duo-provision-273-ci]
+    paths: [.github/workflows/duo-isolated-parallel-format-appearance-motion.yml]
+permissions: {}
+concurrency:
+  group: duo-isolated-parallel-format-appearance-motion
+  cancel-in-progress: false
+jobs:
+  d03-motion:
+    if: >-
+      github.repository == 'jinzhx2026/duo-cloud-ci' && github.event.repository.private == false &&
+      github.ref == 'refs/heads/codex/duo-provision-273-ci' && github.run_attempt == '1' &&
+      github.event.created == false && github.event.deleted == false && github.event.forced == false &&
+      github.event.before == 'efbb084eebc0dbe4b53d9b8172dc66d7c5388f4f' && github.event.head_commit.message == 'Run isolated EPUB XML appearance and category motion'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Test exact category motion policy and course calculation
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          unset GH_TOKEN GITHUB_TOKEN || :
+          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+          t=$(mktemp -d)
+          stage=FETCH
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_D03_MOTION stage=%s result=FAIL\n" "$stage"; fi; rm -rf -- "$t"; exit "$rc"' EXIT
+          cd "$t"
+          test "$(uname -m)" = x86_64
+          git init -q source
+          timeout 100s git -C source -c credential.helper= fetch -q --no-tags --depth=1 https://github.com/jinzhx2026/duo-reader.git 9b0155b028c0cb077713c205f9131a7ca2020277 >fetch.log 2>&1
+          mkdir fixtures
+          stage=PIN
+          timeout 25s python3 -I -B - >pin.log 2>&1 <<'PY'
+          from pathlib import Path
+          import hashlib,json,subprocess
+          commit='9b0155b028c0cb077713c205f9131a7ca2020277'
+          def git(*a):
+              return subprocess.check_output(['git','-C','source',*a])
+          def blob(b):
+              return hashlib.sha1(b'blob '+str(len(b)).encode()+b'\0'+b).hexdigest()
+          assert git('rev-parse',commit+'^{commit}').decode().strip()==commit
+          def get(p,h):
+              q=commit+':'+p
+              assert git('rev-parse',q).decode().strip()==h
+              assert git('cat-file','-t',h).strip()==b'blob'
+              b=git('show',q)
+              assert blob(b)==h
+              return b
+          sh=lambda b:hashlib.sha256(b).hexdigest()
+          library='DuoReader/LibraryView.swift'
+          before=get(library,'73ee907b5a7f391022f3b0da3a3c312057e6f882')
+          assert sh(before)=='34660558828a15d1ac624154c89623c2b22d80649541cff7505e2ba96bcf20a1'
+          course=get('DuoReader/ArchiveCourse.swift','b910386d8129f2b84de78619aefc75c31a8df926')
+          assert sh(course)=='f750a0535c89b8aa988e48ae415fd161e2e8e27cb2eaca1525263bd0d9efebc1'
+          catalog=get('DuoReader/LibraryCatalog.swift','3b810af6b28a4721ce1141bb4d038b622b616139')
+          assert sh(catalog)=='1dec9eb355a2adca7c7d89db3f6f36720c55a3d5f0b7e410eaac757ce513dec9'
+          base='ci/d03-live-reduction-draft/'
+          patch=get(base+'live-reduction.patch','159d98cdc89ea10aaca47251bb585284ed904afd')
+          assert sh(patch)=='521c4cc2426f9d803d11c4c99f0f396ecb7cd8deb1e15c9d1d446cf1ed77d5b7'
+          get(base+'test_source.py','87db13df46e618a8d2e8aea89a78ccb1946a860d')
+          test=get(base+'CategoryTurnMotionTests.swift','534f3922430e66e66f4f4cec55f492805565d348')
+          tmp=Path('patchcheck')
+          tmp.mkdir()
+          f=tmp/library
+          f.parent.mkdir()
+          f.write_bytes(before)
+          def apply(*a):
+              return subprocess.check_output(['git','apply',*a,'-'],cwd=tmp,input=patch,stderr=subprocess.PIPE)
+          assert apply('--numstat').decode().strip().split('\t')[-1]==library
+          apply('--check','--whitespace=error')
+          apply('--whitespace=error')
+          post=f.read_bytes()
+          assert sh(post)=='86080b6cce5d7b81350d132da4a3d822828f1eb3842bf1e8f507f828e5291f8d'
+          apply('-R','--check')
+          apply('-R')
+          assert f.read_bytes()==before
+          start=b'enum CategoryTurnMotion {'
+          end=b'enum CategoryStrip {'
+          assert post.count(start)==post.count(end)==1 and post.index(start)<post.index(end)
+          policy=post[post.index(start):post.index(end)]
+          enum=b'enum LibrarySection: Int, CaseIterable {\n    case literature, geography, astronomy, cartography'
+          assert catalog.count(enum)==1
+          (Path('fixtures')/'Motion.swift').write_bytes(b'import Foundation\n'+enum+b'\n}\n'+policy)
+          (Path('fixtures')/'ArchiveCourse.swift').write_bytes(course)
+          (Path('fixtures')/'CategoryTurnMotionTests.swift').write_bytes(test)
+          PY
+          printf 'DUO_D03_MOTION stage=PIN result=PASS compile_units=3 source_pins=6 reconstructed=1\n'
+          stage=IMAGE
+          image=docker.io/library/swift@sha256:dea1cda968f50709f8a40d68efc84248c2402a12ec03bf2b0ca76cbafc939a39
+          timeout 160s docker pull -q "$image" >image.log 2>&1
+          stage=ISOLATED
+          timeout 175s docker run --rm -i --pull=never --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges --user "$(id -u):$(id -g)" \
+            --tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777,size=512m \
+            --mount "type=bind,src=$PWD/fixtures,dst=/fixtures,readonly" --workdir /fixtures \
+            -e HOME=/tmp -e CLANG_MODULE_CACHE_PATH=/tmp/module-cache "$image" /bin/bash -se <<'SWIFT'
+          set -euo pipefail
+          stage=VERSION
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_D03_MOTION stage=%s result=FAIL\n" "$stage"; fi; exit "$rc"' EXIT
+          test "$(uname -m)" = x86_64
+          swiftc --version > /tmp/toolchain
+          grep -Eq 'Swift version 6\.4\.3([[:space:]]|$)' /tmp/toolchain
+          grep -Eq '^Target: x86_64-.*linux' /tmp/toolchain
+          printf 'DUO_D03_MOTION stage=VERSION swift=6.4.3 platform=linux-x86_64 result=PASS\n'
+          stage=COMPILE
+          timeout 110s swiftc -swift-version 5 -parse-as-library -module-cache-path /tmp/module-cache Motion.swift ArchiveCourse.swift CategoryTurnMotionTests.swift -o /tmp/fixed-fixture > /tmp/compile.log 2>&1
+          printf 'DUO_D03_MOTION stage=COMPILE result=PASS\n'
+          stage=FIXTURE
+          rc=0
+          timeout 25s /tmp/fixed-fixture > /tmp/output.log 2>&1 || rc=$?
+          if [ "$rc" -ne 0 ]; then
+            grep -Eo 'CategoryTurnMotionTests\.swift:[0-9]+' /tmp/output.log | sort -u | head -8 || :
+            printf 'DUO_D03_MOTION fixture_exit=%s\n' "$rc"
+            exit "$rc"
+          fi
+          test "$(cat /tmp/output.log)" = D03_LIVE_REDUCTION_FOUNDATION_HOST_OK
+          printf 'DUO_D03_MOTION stage=FIXTURE result=PASS scope=ACTUAL_EXTRACTED_MOTION_POLICY_ONLY\n'
+          SWIFT
+  a06-appearance:
+    if: >-
+      github.repository == 'jinzhx2026/duo-cloud-ci' && github.event.repository.private == false &&
+      github.ref == 'refs/heads/codex/duo-provision-273-ci' && github.run_attempt == '1' &&
+      github.event.created == false && github.event.deleted == false && github.event.forced == false &&
+      github.event.before == 'efbb084eebc0dbe4b53d9b8172dc66d7c5388f4f' && github.event.head_commit.message == 'Run isolated EPUB XML appearance and category motion'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Test exact imported text appearance policy
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          unset GH_TOKEN GITHUB_TOKEN || :
+          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+          t=$(mktemp -d)
+          stage=FETCH
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_A06_APPEARANCE stage=%s result=FAIL\n" "$stage"; fi; rm -rf -- "$t"; exit "$rc"' EXIT
+          cd "$t"
+          test "$(uname -m)" = x86_64
+          git init -q source
+          timeout 100s git -C source -c credential.helper= fetch -q --no-tags --depth=1 https://github.com/jinzhx2026/duo-reader.git 9b0155b028c0cb077713c205f9131a7ca2020277 >fetch.log 2>&1
+          mkdir fixtures
+          stage=PIN
+          timeout 25s python3 -I -B - >pin.log 2>&1 <<'PY'
+          from pathlib import Path
+          import hashlib,json,subprocess
+          commit='9b0155b028c0cb077713c205f9131a7ca2020277'
+          def git(*a):
+              return subprocess.check_output(['git','-C','source',*a])
+          def blob(b):
+              return hashlib.sha1(b'blob '+str(len(b)).encode()+b'\0'+b).hexdigest()
+          assert git('rev-parse',commit+'^{commit}').decode().strip()==commit
+          def get(p,h):
+              q=commit+':'+p
+              assert git('rev-parse',q).decode().strip()==h
+              assert git('cat-file','-t',h).strip()==b'blob'
+              b=git('show',q)
+              assert blob(b)==h
+              return b
+          recipe=json.loads(get('ci/a06-typed-appearance-current-draft/recipe.json','b2f3c89191f7ead07fa7d113d8ebf2bed13188b8'))
+          assert recipe['helper']=={'donor':'ci/a06-owned-appearance-draft/owned-appearance.patch','target':'DuoReader/OwnedReadingAppearance.swift','sha':'54bb85dc74dabfefb60a7ecdb58dc1fc25b24a05'}
+          patch=get(recipe['helper']['donor'],'3abd5b84c3b622d89ada9334ed896a7e0179b76c')
+          marker=b'diff --git a/DuoReader/OwnedReadingAppearance.swift b/DuoReader/OwnedReadingAppearance.swift\n'
+          assert patch.count(marker)==1
+          block=patch.split(marker,1)[1].split(b'diff --git ',1)[0]
+          hunk=b'@@ -0,0 +1,24 @@\n'
+          assert block.count(hunk)==1
+          added=block.split(hunk,1)[1].splitlines(keepends=True)
+          assert len(added)==24 and all(line.startswith(b'+') for line in added)
+          helper=b''.join(line[1:] for line in added)
+          assert blob(helper)==recipe['helper']['sha']
+          (Path('fixtures')/'OwnedReadingAppearance.swift').write_bytes(helper)
+          (Path('fixtures')/'AppearanceCheck.swift').write_bytes(get('ci/a06-owned-appearance-draft/AppearanceCheck.swift','126fe6b205f3420fd5ccaacc1ca43c0051146f50'))
+          PY
+          printf 'DUO_A06_APPEARANCE stage=PIN result=PASS compile_units=2 source_pins=3\n'
+          stage=IMAGE
+          image=docker.io/library/swift@sha256:dea1cda968f50709f8a40d68efc84248c2402a12ec03bf2b0ca76cbafc939a39
+          timeout 160s docker pull -q "$image" >image.log 2>&1
+          stage=ISOLATED
+          timeout 175s docker run --rm -i --pull=never --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges --user "$(id -u):$(id -g)" \
+            --tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777,size=512m \
+            --mount "type=bind,src=$PWD/fixtures,dst=/fixtures,readonly" --workdir /fixtures \
+            -e HOME=/tmp -e CLANG_MODULE_CACHE_PATH=/tmp/module-cache "$image" /bin/bash -se <<'SWIFT'
+          set -euo pipefail
+          stage=VERSION
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_A06_APPEARANCE stage=%s result=FAIL\n" "$stage"; fi; exit "$rc"' EXIT
+          test "$(uname -m)" = x86_64
+          swiftc --version > /tmp/toolchain
+          grep -Eq 'Swift version 6\.4\.3([[:space:]]|$)' /tmp/toolchain
+          grep -Eq '^Target: x86_64-.*linux' /tmp/toolchain
+          printf 'DUO_A06_APPEARANCE stage=VERSION swift=6.4.3 platform=linux-x86_64 result=PASS\n'
+          stage=COMPILE
+          timeout 110s swiftc -swift-version 5 -parse-as-library -module-cache-path /tmp/module-cache OwnedReadingAppearance.swift AppearanceCheck.swift -o /tmp/fixed-fixture > /tmp/compile.log 2>&1
+          printf 'DUO_A06_APPEARANCE stage=COMPILE result=PASS\n'
+          stage=FIXTURE
+          rc=0
+          timeout 25s /tmp/fixed-fixture > /tmp/output.log 2>&1 || rc=$?
+          if [ "$rc" -ne 0 ]; then
+            grep -Eo 'AppearanceCheck\.swift:[0-9]+' /tmp/output.log | sort -u | head -8 || :
+            printf 'DUO_A06_APPEARANCE fixture_exit=%s\n' "$rc"
+            exit "$rc"
+          fi
+          test "$(cat /tmp/output.log)" = owned text appearance checks passed
+          printf 'DUO_A06_APPEARANCE stage=FIXTURE result=PASS scope=EXACT_APPEARANCE_HELPER_ONLY\n'
+          SWIFT
+  epub-xml:
+    if: >-
+      github.repository == 'jinzhx2026/duo-cloud-ci' && github.event.repository.private == false &&
+      github.ref == 'refs/heads/codex/duo-provision-273-ci' && github.run_attempt == '1' &&
+      github.event.created == false && github.event.deleted == false && github.event.forced == false &&
+      github.event.before == 'efbb084eebc0dbe4b53d9b8172dc66d7c5388f4f' && github.event.head_commit.message == 'Run isolated EPUB XML appearance and category motion'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Test stock EPUB XML delegate against exact donor entry bytes
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          unset GH_TOKEN GITHUB_TOKEN || :
+          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+          t=$(mktemp -d)
+          stage=FETCH
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_EPUB_XML stage=%s result=FAIL\n" "$stage"; fi; rm -rf -- "$t"; exit "$rc"' EXIT
+          cd "$t"
+          test "$(uname -m)" = x86_64
+          git init -q source
+          timeout 100s git -C source -c credential.helper= fetch -q --no-tags --depth=1 https://github.com/jinzhx2026/duo-reader.git 9b0155b028c0cb077713c205f9131a7ca2020277 >fetch.log 2>&1
+          mkdir fixtures
+          stage=PIN
+          timeout 25s python3 -I -B - >pin.log 2>&1 <<'PY'
+          from pathlib import Path
+          import hashlib,json,subprocess
+          commit='9b0155b028c0cb077713c205f9131a7ca2020277'
+          def git(*a):
+              return subprocess.check_output(['git','-C','source',*a])
+          def blob(b):
+              return hashlib.sha1(b'blob '+str(len(b)).encode()+b'\0'+b).hexdigest()
+          assert git('rev-parse',commit+'^{commit}').decode().strip()==commit
+          def get(p,h):
+              q=commit+':'+p
+              assert git('rev-parse',q).decode().strip()==h
+              assert git('cat-file','-t',h).strip()==b'blob'
+              b=git('show',q)
+              assert blob(b)==h
+              return b
+          import io, zipfile
+          raw=get('DuoReader/ImportedBook.swift','e757f01a711ec3d12bb3e1ad4411a9ee1a22af7d')
+          builder=get('ci/epub-d09/build_fixture.py','687f258f4c7598825a9421c3619fb394af18f0a2')
+          # Exact reviewed deterministic builder: immutable synthetic bytes, no filesystem or network on build().
+          ns={'__name__':'pinned_fixture'}
+          exec(compile(builder,'pinned_epub_fixture','exec'),ns)
+          original=ns['build']()
+          assert len(original)==5481 and hashlib.sha256(original).hexdigest()=='c8e00691ca849c5759e54bf655669bc09cb69057ec2c67406fe90967ab64199a'
+          names={'META-INF/container.xml':'container.xml','OPS/book.opf':'book.opf','OPS/a.xhtml':'a.xhtml','OPS/b.xhtml':'b.xhtml','OPS/nav.xhtml':'nav.xhtml'}
+          with zipfile.ZipFile(io.BytesIO(original)) as z:
+              assert len(z.namelist())==6 and set(z.namelist())==set(names)|{'mimetype'}
+              assert z.testzip() is None
+              for old,new in names.items(): (Path('fixtures')/new).write_bytes(z.read(old))
+          (Path('fixtures')/'expected.json').write_text(json.dumps(ns['PARAGRAPHS'],ensure_ascii=False),encoding='utf-8')
+          anchor=b'private final class BookXML: NSObject, XMLParserDelegate'
+          end=b'// DOCX subset: bounded, non-spanned classic ZIP.'
+          assert raw.count(anchor)==raw.count(end)==1 and raw.index(anchor)<raw.index(end)
+          delegate=raw[raw.index(anchor):raw.index(end)]
+          # Minimal enclosing error declaration, no full ZIP/archive parser.
+          main='import Foundation\nimport FoundationXML\nenum ImportedBook { enum Failure: Error { case invalid } }\n'
+          checks=r'''
+          @main struct EPUBStockXMLChecks {
+              static func main() throws {
+                  func read(_ n: String) throws -> Data {
+                      try Data(contentsOf: URL(fileURLWithPath: "/fixtures/" + n))
+                  }
+                  let c = try BookXML(read("container.xml"))
+                  let o = try BookXML(read("book.opf"))
+                  let a = try BookXML(read("a.xhtml"))
+                  let b = try BookXML(read("b.xhtml"))
+                  let nav = try BookXML(read("nav.xhtml"))
+                  let expected = try JSONDecoder().decode([String].self, from: read("expected.json"))
+                  precondition(c.package == "OPS/book.opf")
+                  precondition(o.language == "zh-CN" && o.metadata["title"] == ["潮汐回声"] && o.metadata["creator"] == ["合成校验"])
+                  precondition(o.items["first"] == "a.xhtml" && o.items["second"] == "b.xhtml" && o.items["nav"] == "nav.xhtml")
+                  precondition(o.spine == ["first","second"])
+                  precondition(a.blocks.count == 8 && b.blocks.count == 8 && nav.blocks.isEmpty)
+                  let actual = a.blocks + b.blocks
+                  precondition(actual.map { Array($0.utf8) } == expected.map { Array($0.utf8) })
+                  precondition(actual[7].hasPrefix("第08段潮汐回声：晨光照着石桥和木船，记录员沿着旧码头逐一核对标牌。"))
+                  let symbols = try BookXML(Data("<body><p>文字</p><nav><p>NO</p></nav><p>👩‍💻</p><p>——</p></body>".utf8))
+                  precondition(symbols.blocks.map { Array($0.utf8) } == ["文字","👩‍💻","——"].map { Array($0.utf8) })
+                  print("DUO_EPUB_STOCK_XML_SOURCE_FIXTURE_OK")
+              }
+          }
+          '''
+          (Path('fixtures')/'EPUBStockXMLChecks.swift').write_bytes(main.encode()+delegate+checks.encode())
+          PY
+          printf 'DUO_EPUB_XML stage=PIN result=PASS compile_units=1 original_fixed_entries=5\n'
+          stage=IMAGE
+          image=docker.io/library/swift@sha256:dea1cda968f50709f8a40d68efc84248c2402a12ec03bf2b0ca76cbafc939a39
+          timeout 160s docker pull -q "$image" >image.log 2>&1
+          stage=ISOLATED
+          timeout 175s docker run --rm -i --pull=never --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges --user "$(id -u):$(id -g)" \
+            --tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777,size=512m \
+            --mount "type=bind,src=$PWD/fixtures,dst=/fixtures,readonly" --workdir /fixtures \
+            -e HOME=/tmp -e CLANG_MODULE_CACHE_PATH=/tmp/module-cache "$image" /bin/bash -se <<'SWIFT'
+          set -euo pipefail
+          stage=VERSION
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_EPUB_XML stage=%s result=FAIL\n" "$stage"; fi; exit "$rc"' EXIT
+          test "$(uname -m)" = x86_64
+          swiftc --version > /tmp/toolchain
+          grep -Eq 'Swift version 6\.4\.3([[:space:]]|$)' /tmp/toolchain
+          grep -Eq '^Target: x86_64-.*linux' /tmp/toolchain
+          printf 'DUO_EPUB_XML stage=VERSION swift=6.4.3 platform=linux-x86_64 result=PASS\n'
+          stage=COMPILE
+          timeout 110s swiftc -swift-version 5 -parse-as-library -module-cache-path /tmp/module-cache EPUBStockXMLChecks.swift -o /tmp/fixed-fixture > /tmp/compile.log 2>&1
+          printf 'DUO_EPUB_XML stage=COMPILE result=PASS\n'
+          stage=FIXTURE
+          rc=0
+          timeout 25s /tmp/fixed-fixture > /tmp/output.log 2>&1 || rc=$?
+          if [ "$rc" -ne 0 ]; then
+            grep -Eo 'EPUBStockXMLChecks\.swift:[0-9]+' /tmp/output.log | sort -u | head -8 || :
+            printf 'DUO_EPUB_XML fixture_exit=%s\n' "$rc"
+            exit "$rc"
+          fi
+          test "$(cat /tmp/output.log)" = DUO_EPUB_STOCK_XML_SOURCE_FIXTURE_OK
+          printf 'DUO_EPUB_XML stage=FIXTURE result=PASS scope=STOCK_XML_ENTRY_BYTES_ONLY\n'
+          SWIFT
