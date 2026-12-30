@@ -1,0 +1,99 @@
+name: Duo isolated PDF shelf ribbon count counterexample
+on:
+  push:
+    branches: [codex/duo-provision-273-ci]
+    paths: [.github/workflows/duo-isolated-pdf-shelf-ribbon-count-counterexample.yml]
+permissions: {}
+concurrency:
+  group: duo-isolated-pdf-shelf-ribbon-count-counterexample
+  cancel-in-progress: false
+jobs:
+  dispatcher:
+    if: >-
+      github.repository == 'jinzhx2026/duo-cloud-ci' && github.event.repository.private == false &&
+      github.ref == 'refs/heads/codex/duo-provision-273-ci' && github.run_attempt == '1' &&
+      github.event.created == false && github.event.deleted == false && github.event.forced == false &&
+      github.event.before == 'c918aa053798b09872c70cdee06e44cc99a6113e' && github.event.head_commit.message == 'Run isolated PDF shelf ribbon count counterexample'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Test exact stock PDF ribbon count counterexample
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          unset GH_TOKEN GITHUB_TOKEN || :
+          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+          t=$(mktemp -d)
+          stage=FETCH
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_PDF_SHELF_RIBBON_COUNT stage=%s result=FAIL\n" "$stage"; fi; rm -rf -- "$t"; exit "$rc"' EXIT
+          cd "$t"
+          test "$(uname -m)" = x86_64
+          git init -q source
+          timeout 100s git -C source -c credential.helper= fetch -q --no-tags --depth=1 https://github.com/jinzhx2026/duo-reader.git 1e99519d7bb89d685bcfed8c72ab3ebba158feef >fetch.log 2>&1
+          mkdir fixtures
+          stage=PIN
+          timeout 25s python3 -I -B - >pin.log 2>&1 <<'PY'
+          from pathlib import Path
+          import hashlib,json,subprocess
+          commit='1e99519d7bb89d685bcfed8c72ab3ebba158feef'
+          def git(*a): return subprocess.check_output(['git','-C','source',*a])
+          def blob(b): return hashlib.sha1(b'blob '+str(len(b)).encode()+b'\0'+b).hexdigest()
+          assert git('rev-parse',commit+'^{commit}').decode().strip()==commit
+          assert git('rev-parse',commit+'^{tree}').decode().strip()=='283c65255d41b4441768db310bfbbc57b22aae35'
+          def get(p,h):
+              q=commit+':'+p
+              assert git('rev-parse',q).decode().strip()==h and git('cat-file','-t',h).strip()==b'blob'
+              b=git('show',q)
+              assert blob(b)==h
+              return b
+          d='ci/pdf-shelf-ribbon-count-counterexample-draft/'
+          r=json.loads(get(d+'recipe.json','a789f30fbcb276cf124e293ef5e85522f9273f6b'))
+          get(d+'README.md','38880b27c110b9291efaa5ac660f424b3faa2deb')
+          assert r['scope']=='DORMANT_STOCK_PDF_SHELF_RIBBON_COUNT_COUNTEREXAMPLE_ONLY'
+          assert r['pins']=={"DuoReader/PDFVolume.swift":"a9cd5506afd1a33c977e4ba1b5cf22297ccbe2d1","DuoReader/CollectionStore.swift":"523db497f38d35e92b6376ee8553f51204928efb","DuoReader/LibraryView.swift":"73ee907b5a7f391022f3b0da3a3c312057e6f882","DuoReader/ReadingRecord.swift":"fd912b6e91bb853492c786a1d42407eb2593cd69","DuoReader/ReadingWindow.swift":"df8464470469fd4fa812c326450d657ce5c6f25c","DuoReader/ShelfView.swift":"e6eb00a5ad3e8abbb90fa9c5a191d0fcf3ec5284","DuoReader/ShelfVolume.swift":"e5e6449810859875285b712add4730acbd469e2e","DuoReader/ReadingRibbon.swift":"26891757661896d56d13edc08e9c0efcb4e7cd96","DuoReader/ReaderScreen.swift":"407216f2160bffe7c68f966f095d2d1c977b1992","DuoReader/PersonalShelf.swift":"ad378abbd5e015fba5a144a9e52a29a7a9bcb516","DuoReaderUITests/ShelfAtlasTests.swift":"8d2dc2af7d5558e26c42a3a796fb098924d8681f","ci/pdf-pair-primary-range-draft/recipe.json":"4f921f72b29956547fb29321eee48d0833c596fb","ci/pdf-pair-single-file-publication-draft/IsolatedPDFPairEnvelope.swift":"01aed15abe0ce9b603333de85fa9de6bebcc4273","ci/owned-shelf-display-admission-draft/README.md":"0cac3606a344d0053d8616dfc6dec45982843706"} and len(r['pins'])==14
+          raw={p:get(p,h) for p,h in r['pins'].items()}
+          assert r['sourcePredicates']=={"DuoReader/PDFVolume.swift":["        var record = ReadingRecord.load(key: volume.storageKey, count: pdf.pageCount, store: .standard)\n        record.page = page\n        record.visit(ReadingWindow(count: pdf.pageCount, spread: false, anchor: page))\n        record.save(key: volume.storageKey, store: .standard)","                Button { save(); close() } label: {"],"DuoReader/CollectionStore.swift":["color: color, text: LibraryText(subjects: [], pages: [preview.isEmpty ? item.title : preview]),"],"DuoReader/LibraryView.swift":["return (key, record.shelfBookmark(count: record.paragraphCount ?? book.pages.count))"],"DuoReader/ReadingRecord.swift":["let fraction = count == 1 ? 0.5 : Float(index) / Float(count - 1)","return ShelfBookmark(mark: mark, position: 1 - 2 * fraction)"]}
+          assert sum(map(len,r['sourcePredicates'].values()))==6
+          for p,needles in r['sourcePredicates'].items():
+              for needle in needles: assert raw[p].count(needle.encode())==1
+          pdf=raw['DuoReader/PDFVolume.swift']
+          assert b'paragraphCount' not in pdf and b'ReadingRibbon' not in pdf
+          f=r['fixture']
+          assert f=={'path':d+'PDFShelfRibbonCountFixture.swift','sha':'617f793d48d32fa67954d3772098bf4264da551d','expectedMarker':'PDF_SHELF_RIBBON_STOCK_TEASER_COUNT_COUNTEREXAMPLE_ONLY_OK','actualSourceUnits':2,'compileUnits':3,'syntheticPageCount':4}
+          units={'ReadingRecord.swift':raw['DuoReader/ReadingRecord.swift'],'ReadingWindow.swift':raw['DuoReader/ReadingWindow.swift'],'PDFShelfRibbonCountFixture.swift':get(f['path'],f['sha'])}
+          assert len(units)==3
+          for name,b in units.items(): (Path('fixtures')/name).write_bytes(b)
+          PY
+          printf 'DUO_PDF_SHELF_RIBBON_COUNT stage=PIN result=PASS compile_units=3 source_pins=14 source_predicates=6 stock_edits=0\n'
+          stage=IMAGE
+          image=docker.io/library/swift@sha256:dea1cda968f50709f8a40d68efc84248c2402a12ec03bf2b0ca76cbafc939a39
+          timeout 160s docker pull -q "$image" >image.log 2>&1
+          stage=ISOLATED
+          timeout 260s docker run --rm -i --pull=never --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges --user "$(id -u):$(id -g)" \
+            --tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777,size=512m \
+            --mount "type=bind,src=$PWD/fixtures,dst=/fixtures,readonly" --workdir /fixtures \
+            -e HOME=/tmp -e CLANG_MODULE_CACHE_PATH=/tmp/module-cache "$image" /bin/bash -se <<'SWIFT'
+          set -euo pipefail
+          stage=VERSION
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_PDF_SHELF_RIBBON_COUNT stage=%s result=FAIL\n" "$stage"; fi; exit "$rc"' EXIT
+          test "$(uname -m)" = x86_64
+          swiftc --version > /tmp/toolchain
+          grep -Eq 'Swift version 6\.4\.3([[:space:]]|$)' /tmp/toolchain
+          grep -Eq '^Target: x86_64-.*linux' /tmp/toolchain
+          printf 'DUO_PDF_SHELF_RIBBON_COUNT stage=VERSION swift=6.4.3 platform=linux-x86_64 result=PASS\n'
+          stage=COMPILE
+          timeout 110s swiftc -swift-version 5 -parse-as-library -module-cache-path /tmp/module-cache ReadingRecord.swift ReadingWindow.swift PDFShelfRibbonCountFixture.swift -o /tmp/fixed-fixture > /tmp/compile.log 2>&1
+          printf 'DUO_PDF_SHELF_RIBBON_COUNT stage=COMPILE result=PASS\n'
+          stage=FIXTURE
+          rc=0
+          timeout 30s /tmp/fixed-fixture > /tmp/output.log 2>&1 || rc=$?
+          if [ "$rc" -ne 0 ]; then
+            grep -Eo '(PDFShelfRibbonCountFixture|ReadingRecord|ReadingWindow)\.swift:[0-9]+' /tmp/output.log | sort -u | head -8 || :
+            printf 'DUO_PDF_SHELF_RIBBON_COUNT fixture_exit=%s\n' "$rc"
+            exit "$rc"
+          fi
+          test "$(cat /tmp/output.log)" = 'PDF_SHELF_RIBBON_STOCK_TEASER_COUNT_COUNTEREXAMPLE_ONLY_OK'
+          printf 'DUO_PDF_SHELF_RIBBON_COUNT stage=FIXTURE result=PASS synthetic_count=4 old_center=4 distinct_context=4 scope=ACTUAL_STOCK_PDF_SHELF_RIBBON_COUNT_COUNTEREXAMPLE_ONLY\n'
+          SWIFT
