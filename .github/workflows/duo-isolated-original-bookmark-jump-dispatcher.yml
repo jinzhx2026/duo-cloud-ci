@@ -1,0 +1,335 @@
+name: Duo isolated original bookmark jump dispatcher
+on:
+  push:
+    branches: [codex/duo-provision-273-ci]
+    paths: [.github/workflows/duo-isolated-original-bookmark-jump-dispatcher.yml]
+permissions: {}
+concurrency:
+  group: duo-isolated-original-bookmark-jump-dispatcher
+  cancel-in-progress: false
+jobs:
+  dispatcher:
+    if: >-
+      github.repository == 'jinzhx2026/duo-cloud-ci' && github.event.repository.private == false &&
+      github.ref == 'refs/heads/codex/duo-provision-273-ci' && github.run_attempt == '1' &&
+      github.event.created == false && github.event.deleted == false && github.event.forced == false &&
+      github.event.before == '0c06a611ec393e17af55b9dd2975d4ccb3799831' && github.event.head_commit.message == 'Run isolated original bookmark jump dispatcher'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Test exact existing original bookmark jump proposals
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          unset GH_TOKEN GITHUB_TOKEN || :
+          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+          t=$(mktemp -d)
+          stage=FETCH
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_ORIGINAL_BOOKMARK_JUMP stage=%s result=FAIL\n" "$stage"; fi; rm -rf -- "$t"; exit "$rc"' EXIT
+          cd "$t"
+          test "$(uname -m)" = x86_64
+          git init -q source
+          timeout 100s git -C source -c credential.helper= fetch -q --no-tags --depth=1 https://github.com/jinzhx2026/duo-reader.git f0e3acdb0b0c40781675649f7ef2961873a69a1a >fetch.log 2>&1
+          mkdir fixtures
+          stage=PIN
+          timeout 25s python3 -I -B - >pin.log 2>&1 <<'PY'
+          from pathlib import Path
+          import hashlib,json,subprocess
+          commit='f0e3acdb0b0c40781675649f7ef2961873a69a1a'
+          def git(*a):
+              return subprocess.check_output(['git','-C','source',*a])
+          def blob(b):
+              return hashlib.sha1(b'blob '+str(len(b)).encode()+b'\0'+b).hexdigest()
+          assert git('rev-parse',commit+'^{commit}').decode().strip()==commit
+          def get(p,h):
+              q=commit+':'+p
+              assert git('rev-parse',q).decode().strip()==h
+              assert git('cat-file','-t',h).strip()==b'blob'
+              b=git('show',q)
+              assert blob(b)==h
+              return b
+          def change(b,s):
+              assert blob(b)==s['input_sha']
+              start=b
+              for e in s['edits']:
+                  a,z=e['before'].encode(),e['after'].encode()
+                  assert a and z and b.count(a)==1
+                  b=b.replace(a,z,1)
+              assert blob(b)==s['output_sha']
+              reverse=b
+              for e in reversed(s['edits']):
+                  a,z=e['before'].encode(),e['after'].encode()
+                  assert reverse.count(z)==1
+                  reverse=reverse.replace(z,a,1)
+              assert reverse==start
+              return b
+          p='ci/e02-bundled-root-fixture-authority-draft/'
+          meta=json.loads(get(p+'SOURCE_PINS.review.json','7b1ae1fbec52090c7a05419db5dc895b89cbdc60'))
+          assert meta['base_commit']=='ab6eaa33f3b8421c01f0c9cc7b51cd1d737d61b3'
+          expected={"DuoReader/DuoReaderApp.swift":"016e75ab3f5888f3d121016eb8859f39d3468cd2","DuoReader/LibraryTexts.swift":"a23da62f5e8fdc6b1e89899b8347fa7d6cf6dcd4","DuoReader/LibraryView.swift":"73ee907b5a7f391022f3b0da3a3c312057e6f882","DuoReader/KnowledgeMap.swift":"5b6ac368dc28c10bb3920a035b4a8bccd64c520d","DuoReader/StarAtlas.swift":"80bc6bc0434229547419dde5eba4ec48cd277a3d","DuoReader/ReadingNote.swift":"fda1448452e203b3c16af12a23a6a03a5f157586","DuoReader/SpreadReader.swift":"744cebd38fe9bdef75637e9a1d498727c0052a25","DuoReader/ReadingRecord.swift":"fd912b6e91bb853492c786a1d42407eb2593cd69","DuoReader/ReadingWindow.swift":"df8464470469fd4fa812c326450d657ce5c6f25c","DuoReader/ReaderLayout.swift":"4672ad29ff316274d0978520928bb2db875239a4","ci/e01-record-json-admission-draft/StrictReadingRecordJSON.swift":"823f079f91d48458a276ccab197221f6b0c016b8","ci/pdf-anchor-lexical-admission-draft/recipe.json":"ae5ebce765fce7ca0a000a26a3c5b1a498d9196e","ci/e01-strict-atlas-read-draft/recipe.json":"88022f17943c08520934dfd1ad731e367964cde0","ci/owned-reader-note-typed-draft/recipe.json":"ec698d56f6ab064eff8a4d0a4081955183247297","ci/e02-bundled-note-cross-entry-authority-draft/FIXED_PAGE_TOKEN.review.json":"b9bee6de88d83cdb284a78874eeaf2ec4d87b7d0","ci/e02-bundled-note-cross-entry-authority-draft/FIXED_VISITED_LEXICAL.review.json":"044ed4b8330b3fede6d668cee0bef5fac689d5da","ci/e02-bundled-note-cross-entry-authority-draft/FIXED_FIRST_VISIT.review.json":"c4e87f997e19ecd6153f646f22cbb85c6af4ae61","ci/e02-bundled-note-cross-entry-authority-draft/FIXED_NOTE_LEXICAL_PERSONAL.review.json":"aeee6ea0f185c669f75cf765d2b4921255c4764a","ci/e02-bundled-note-cross-entry-authority-draft/FIXED_NOTE_LEXICAL_DELETE.review.json":"4f39364d9c59c74d3839b91df748c94ce6b0ccb9","ci/e02-bundled-note-cross-entry-authority-draft/BundledFixedPageNoteTransition.swift":"70626c1d13ddf26f923dddbbe42c2e3ffd283d56","ci/e02-bundled-note-cross-entry-authority-draft/BundledLibraryNoteReservationV2.swift":"6fba4c83627bb98f3d8abf4118452cef81a2774e","ci/e02-bundled-note-cross-entry-authority-draft/LIBRARY_SOURCE_ADMISSION_PINS.review.json":"14503497a9d43b97ff4b762279a16d12c8098286","ci/e02-bundled-note-cross-entry-authority-draft/NEW_NOTE_BOUNDARY.review.md":"6338a81fa59ea348b2b4d61604ebf400c8c83e02","ci/e02-bundled-note-cross-entry-authority-draft/BundledLibrarySourceAdmission.swift":"040b8d87c991cdabc29e9c1724eab22e8361b8fc","ci/e02-bundled-note-cross-entry-authority-draft/LIBRARY_NEW_SOURCE_ADMISSION.review.json":"2a1441ca0b9b0ed64f16a54d83a1deabdf78d915","ci/e02-bundled-note-cross-entry-authority-draft/BundledLibraryNewSourceAdmissionFixtures.swift":"9595a04def11adefe8654abbeea4209af8767c34","ci/e02-bundled-note-cross-entry-authority-draft/LIBRARY_NEW_RESERVATION.review.json":"89a79b91d4dd6e382fe138c46d94040dc23a24bc","ci/e02-bundled-note-cross-entry-authority-draft/BundledLibraryNewReservationFixtures.swift":"ffa782250305e93e47d75693534747762db62bcc","ci/e02-bundled-note-cross-entry-authority-draft/LIBRARY_NEW_INSERTION.review.json":"ddb8c38b24f0a98f81dd9c70d22461d6ab8b42cf","ci/e02-bundled-note-cross-entry-authority-draft/BundledLibraryNewInsertionFixtures.swift":"277ea6979d933a3d91b1535488fc23a8a2ae071c","DuoReader/ReaderScreen.swift":"407216f2160bffe7c68f966f095d2d1c977b1992","DuoReader/ContinuousReader.swift":"aa16a281c5832595776c5cbf9b1568ab05bed790","DuoReader/ShelfView.swift":"e6eb00a5ad3e8abbb90fa9c5a191d0fcf3ec5284"}
+          assert meta['source_pins']==expected and len(expected)==33
+          inputs={q:get(q,h) for q,h in expected.items()}
+          base='ci/e02-bundled-note-cross-entry-authority-draft/'
+          rec='DuoReader/ReadingRecord.swift'
+          strict='ci/e01-record-json-admission-draft/StrictReadingRecordJSON.swift'
+          rp=base+'BundledLibraryNoteReservationV2.swift'
+          np=base+'BundledFixedPageNoteTransition.swift'
+          ap=base+'BundledLibrarySourceAdmission.swift'
+          def recipe(q):
+              return json.loads(inputs[q])
+          def selected(r,q):
+              entries=[f for f in r['files'] if f['path']==q]
+              assert len(entries)==1
+              return entries[0]
+          def bound(b,e,output,n):
+              assert e['output_sha']==output and len(e['edits'])==n
+              return change(b,e)
+          record=bound(inputs[rec],selected(recipe('ci/owned-reader-note-typed-draft/recipe.json'),rec),'de6001158fc53a3df21c48c02a679da86b7518d9',1)
+          gate=bound(inputs[strict],recipe('ci/pdf-anchor-lexical-admission-draft/recipe.json')['helper'],'229c15a29f4279166b3c94d713381af28ce75b0f',1)
+          gate=bound(gate,selected(recipe('ci/e01-strict-atlas-read-draft/recipe.json'),strict),'fd27fa191b0fd95e23f764c434a1985371e16811',2)
+          gate=bound(gate,recipe(base+'FIXED_PAGE_TOKEN.review.json')['edit'],'c32b246f45d3ef8e73c30ac5b4b7c820b1a36989',1)
+          gate=bound(gate,selected(recipe(base+'FIXED_VISITED_LEXICAL.review.json'),strict),'dab407b80127e86a35a04575d2db388172d620ee',1)
+          gate=bound(gate,selected(recipe(base+'FIXED_FIRST_VISIT.review.json'),strict),'c56295b84a661fafd35aa745c36c99f66b07eca5',5)
+          person=recipe(base+'FIXED_NOTE_LEXICAL_PERSONAL.review.json')
+          deletion=recipe(base+'FIXED_NOTE_LEXICAL_DELETE.review.json')
+          gate=bound(gate,selected(person,strict),'829c781807f5c19e18b987a5e61b66b9f54ef6f7',1)
+          gate=bound(gate,selected(deletion,strict),'afc57e3d9f2bde6a8c76a017063cdc050069b1b7',1)
+          note=bound(inputs[np],selected(person,np),'c21677afda781f4c03da62b0fccbb2cbebd1228d',1)
+          note=bound(note,selected(deletion,np),'d676692d099e88a3645cc387dae72f80db052c92',1)
+          a=recipe(base+'LIBRARY_NEW_SOURCE_ADMISSION.review.json')
+          admission=bound(inputs[ap],a['edit'],'525feefabcb9c45a766d0e4292004f77eaa091ff',1)
+          reservation=bound(inputs[rp],recipe(base+'LIBRARY_NEW_RESERVATION.review.json')['edit'],'4061f183b317ce920f1234064f559992b1f1d3b7',6)
+          i=recipe(base+'LIBRARY_NEW_INSERTION.review.json')
+          record=bound(record,selected(i,rec),'28a8c7d20c95ba40627394c6268f5e69f039d305',1)
+          gate=bound(gate,selected(i,strict),'3a2a54704be4f57a427b50cbc50f1a45dabf8464',1)
+          reservation=bound(reservation,selected(i,rp),'ce70bb15f364f864d41ac78114bbdc1695b8614a',3)
+          items={'ReadingRecord.swift':record,'StrictReadingRecordJSON.swift':gate,
+                 'ReadingWindow.swift':inputs['DuoReader/ReadingWindow.swift'],
+                 'ReaderLayout.swift':inputs['DuoReader/ReaderLayout.swift'],
+                 'BundledFixedPageNoteTransition.swift':note,'BundledLibraryNoteReservationV2.swift':reservation,
+                 'LibraryTexts.swift':inputs['DuoReader/LibraryTexts.swift'],'BundledLibrarySourceAdmission.swift':admission}
+          assert {q.removesuffix('.swift'):blob(b) for q,b in items.items()}==meta['selected']
+          assert meta['authority']=={'path':p+'BundledRecordFixtureAuthority.swift','sha':'93ca24118d69691bdca86f910e73ade0df542c31'}
+          assert meta['fixture']=={'path':p+'BundledRecordFixtureAuthorityChecks.swift','sha':'1a467151c892994a8618a1401db1aec1d35d4c89','expectedMarker':'E02_BUNDLED_FIXTURE_AUTHORITY_READBACK_SOURCE_FIXTURE_OK'}
+          process=json.loads(get(p+'PROCESS_RECEIPT.review.json','6b2fd9cc269b491deb296b4252d67095405aab66'))
+          assert process['base_commit']=='5f7e8cb09da620348753a2c2d63392e840e20317'
+          pins36=expected|{p+'SOURCE_PINS.review.json':'7b1ae1fbec52090c7a05419db5dc895b89cbdc60',p+'BundledRecordFixtureAuthority.swift':'93ca24118d69691bdca86f910e73ade0df542c31',p+'BundledRecordFixtureAuthorityChecks.swift':'1a467151c892994a8618a1401db1aec1d35d4c89'}
+          assert process['source_pins']==pins36 and len(pins36)==36
+          for q,h in pins36.items(): get(q,h)
+          assert process['selected']==dict(meta['selected'],BundledRecordFixtureAuthority='93ca24118d69691bdca86f910e73ade0df542c31')
+          q=meta['authority']['path'];items[Path(q).name]=get(q,meta['authority']['sha'])
+          q=p+'BundledRecordProcessReceiptChecks.swift'
+          assert process['fixture']=={'path':q,'sha':'8a1d4f58f7f4b543d99ee9180c422e551a53adb8','writerMarker':'E02_BUNDLED_PROCESS_WRITER_OK pid=<actual positive decimal>','readerMarker':'E02_BUNDLED_PROCESS_READER_OK pid=<actual distinct positive decimal>'}
+          old=get(q,process['fixture']['sha'])
+          diag=json.loads(get(p+'PROCESS_RECEIPT_DIAGNOSTIC.review.json','061c80e3158651481ed40402007d7bf74f67a1cd'))
+          assert diag['base_commit']=='a1798e1cef68c20059a5f98b742a33fd9834f463'
+          pins38=pins36|{p+'PROCESS_RECEIPT.review.json':'6b2fd9cc269b491deb296b4252d67095405aab66',p+'BundledRecordProcessReceiptChecks.swift':'8a1d4f58f7f4b543d99ee9180c422e551a53adb8'}
+          assert diag['source_pins']==pins38 and len(pins38)==38 and diag['selected']==process['selected']
+          for q,h in pins38.items(): get(q,h)
+          q=p+'BundledRecordProcessDiagnosticChecks.swift'
+          codes=['ARGS','HOME_PATH','HOME_ENV','HOME_FOUNDATION','HOME_ATTRIBUTES','SUITE_ID','SUITE_OPEN','READER_ARGS','DISTINCT_PID','DOMAIN_PRESENT','KEY_PRESENT','DATA_TYPE','EXACT_BYTES','STRICT_RECORD','PROGRESS_SEMANTICS','NOTE_SEMANTICS','FINAL_READBACK']
+          assert diag['fixture']=={'path':q,'sha':'0f87e2268744452e1ef84a78701adf83e3510633','writerMarker':'E02_BUNDLED_PROCESS_WRITER_OK pid=<actual positive decimal>','readerMarker':'E02_BUNDLED_PROCESS_READER_OK pid=<actual distinct positive decimal>','diagnosticPrefix':'E02_BUNDLED_PROCESS_DIAG','orderedCodes':codes,'outcomes':['PASS','FAIL'],'maxLines':18}
+          diagnostic=get(q,diag['fixture']['sha'])
+          def writer(b):
+              a=b'        if mode == "writer" {'
+              z=b'        } else if mode == "reader" {'
+              assert b.count(a)==b.count(z)==1
+              return b[b.index(a):b.index(z)]
+          assert writer(old)==writer(diagnostic)
+          fp='ci/e02-bundled-file-process-receipt-draft/'
+          filemeta=json.loads(get(fp+'SOURCE_PINS.review.json','c96c46fafc169a934ad53d3d34581d0117e579ac'))
+          assert filemeta['base_commit']=='8901952bedaaffa4f5f0442a57be2795370f52bd'
+          pins40=pins38|{p+'PROCESS_RECEIPT_DIAGNOSTIC.review.json':'061c80e3158651481ed40402007d7bf74f67a1cd',p+'BundledRecordProcessDiagnosticChecks.swift':'0f87e2268744452e1ef84a78701adf83e3510633'}
+          assert filemeta['source_pins']==pins40 and len(pins40)==40
+          for q,h in pins40.items(): get(q,h)
+          names=['ReadingRecord','StrictReadingRecordJSON','LibraryTexts','ReadingWindow','ReaderLayout']
+          assert filemeta['selected']=={q:diag['selected'][q] for q in names}
+          units={q+'.swift':items[q+'.swift'] for q in names}
+          assert {q.removesuffix('.swift'):blob(b) for q,b in units.items()}==filemeta['selected']
+          assert filemeta['helper']=={'path':fp+'IsolatedRecordFile.swift','sha':'4baee7a7f29efee4e31ff955d580f441688fb272'}
+          assert filemeta['fixture']=={'path':fp+'FileRecordProcessReceiptChecks.swift','sha':'469ca55783504bff905a2e788526e8f06391794f','writerMarker':'E02_FILE_PROCESS_WRITER_OK pid=<actual positive decimal> fileSync=2 dirSync=2 rename=2','readerMarker':'E02_FILE_PROCESS_READER_OK pid=<actual distinct positive decimal>','failurePrefix':'E02_FILE_PROCESS_FAILURE code='}
+          nr='ci/e02-bundled-no-replace-publication-draft/'
+          nmeta=json.loads(get(nr+'SOURCE_PINS.review.json','56da5bb87586f282cb1efdae1f65543cf5f450ac'))
+          assert nmeta['base_commit']=='3627423f5d5f1423c06f1aec5ac4c8e2f9359121'
+          pins44=pins40|{fp+'IsolatedRecordFile.swift':'4baee7a7f29efee4e31ff955d580f441688fb272',fp+'FileRecordProcessReceiptChecks.swift':'469ca55783504bff905a2e788526e8f06391794f',fp+'SOURCE_PINS.review.json':'c96c46fafc169a934ad53d3d34581d0117e579ac',fp+'MIGRATION_BOUNDARY.review.md':'a49dac981ce4c2bd150a0401f23ee80e0df4c648'}
+          assert nmeta['source_pins']==pins44 and len(pins44)==44
+          for q,h in pins44.items(): get(q,h)
+          assert nmeta['selected']==filemeta['selected']
+          assert nmeta['helper']=={'path':nr+'IsolatedNoReplaceFile.swift','sha':'66e5dd17b433338b7ceda090d4ea10a69c770f3c'}
+          assert nmeta['fixture']=={'path':nr+'NoReplacePublicationReceipt.swift','sha':'0755952cea7e45b1247094f9482be651780a8ad7'}
+          cp='ci/e02-continuous-pair-lexical-draft/'
+          m=json.loads(get(cp+'recipe.json','70560656440538980c2bd6724fc13777ff5eaf6b'))
+          assert m['base_commit']=='02e38761947853d3750f1637aa5b17a22dbe56fa'
+          assert m['dependency_manifest']=={'path':nr+'SOURCE_PINS.review.json','sha':'56da5bb87586f282cb1efdae1f65543cf5f450ac'}
+          assert m['source_pins']=={"DuoReader/ReadingRecord.swift":"fd912b6e91bb853492c786a1d42407eb2593cd69","DuoReader/LibraryTexts.swift":"a23da62f5e8fdc6b1e89899b8347fa7d6cf6dcd4","DuoReader/ReadingWindow.swift":"df8464470469fd4fa812c326450d657ce5c6f25c","DuoReader/ReaderLayout.swift":"4672ad29ff316274d0978520928bb2db875239a4","ci/e01-record-json-admission-draft/StrictReadingRecordJSON.swift":"823f079f91d48458a276ccab197221f6b0c016b8","ci/pdf-anchor-lexical-admission-draft/recipe.json":"ae5ebce765fce7ca0a000a26a3c5b1a498d9196e","ci/e01-strict-atlas-read-draft/recipe.json":"88022f17943c08520934dfd1ad731e367964cde0","ci/owned-reader-note-typed-draft/recipe.json":"ec698d56f6ab064eff8a4d0a4081955183247297","ci/e02-bundled-note-cross-entry-authority-draft/FIXED_PAGE_TOKEN.review.json":"b9bee6de88d83cdb284a78874eeaf2ec4d87b7d0","ci/e02-bundled-note-cross-entry-authority-draft/FIXED_VISITED_LEXICAL.review.json":"044ed4b8330b3fede6d668cee0bef5fac689d5da","ci/e02-bundled-note-cross-entry-authority-draft/FIXED_FIRST_VISIT.review.json":"c4e87f997e19ecd6153f646f22cbb85c6af4ae61","ci/e02-bundled-note-cross-entry-authority-draft/FIXED_NOTE_LEXICAL_PERSONAL.review.json":"aeee6ea0f185c669f75cf765d2b4921255c4764a","ci/e02-bundled-note-cross-entry-authority-draft/FIXED_NOTE_LEXICAL_DELETE.review.json":"4f39364d9c59c74d3839b91df748c94ce6b0ccb9","ci/e02-bundled-note-cross-entry-authority-draft/LIBRARY_NEW_INSERTION.review.json":"ddb8c38b24f0a98f81dd9c70d22461d6ab8b42cf"}
+          for q,h in m['source_pins'].items(): get(q,h)
+          assert m['selected']==nmeta['selected']
+          edit=m['edit']
+          assert edit['path']==strict and edit['input_sha']==blob(gate)=='3a2a54704be4f57a427b50cbc50f1a45dabf8464' and edit['output_sha']=='23d13035eb1e566b99b67f7338ef4ca3a0c211da' and len(edit['edits'])==1
+          units['StrictReadingRecordJSON.swift']=change(gate,edit)
+          pair_gate=units['StrictReadingRecordJSON.swift']
+          q=cp+'ContinuousPairLexicalFixture.swift'
+          assert m['fixture']=={'path':q,'sha':'ccc7246c03f65223bc63cffef6c97540bb16e6c6','expectedMarker':'E02_CONTINUOUS_EXISTING_PAIR_LEXICAL_FIXTURE_OK'}
+          get(q,m['fixture']['sha'])
+          ep='ci/e02-existing-flow-field-lexical-draft/'
+          e=json.loads(get(ep+'recipe.json','069a45bd2ead5a138a1593cffce47fdd1b99ac87'))
+          get(ep+'README.md','e4d4f869cfe4229769ae4d13d08ba77e73e3ae34')
+          assert e['base_commit']=='3a578f739129a46ed655617cf8b6c6a403fe0f4b'
+          assert e['scope']=='DORMANT_EXISTING_ACTIVE_CONTINUOUS_POINTS_AND_EXIT_ONLY'
+          assert e['prior']=={'path':cp+'recipe.json','sha':'70560656440538980c2bd6724fc13777ff5eaf6b','selectedStrict':'23d13035eb1e566b99b67f7338ef4ca3a0c211da'}
+          assert e['source_pins']=={'DuoReader/ReaderScreen.swift':'407216f2160bffe7c68f966f095d2d1c977b1992','DuoReader/ContinuousReader.swift':'aa16a281c5832595776c5cbf9b1568ab05bed790','DuoReader/LibraryTexts.swift':'a23da62f5e8fdc6b1e89899b8347fa7d6cf6dcd4','DuoReader/ReadingWindow.swift':'df8464470469fd4fa812c326450d657ce5c6f25c','DuoReader/ReaderLayout.swift':'4672ad29ff316274d0978520928bb2db875239a4'}
+          for q,h in e['source_pins'].items(): get(q,h)
+          assert {q.removesuffix('.swift'):blob(b) for q,b in units.items()}==e['selected']
+          field=e['edit']
+          assert field['path']==strict and field['input_sha']==blob(units['StrictReadingRecordJSON.swift'])=='23d13035eb1e566b99b67f7338ef4ca3a0c211da' and field['output_sha']=='d3c1ee128f34f3cfbade2606e5fa950304ca8224' and len(field['edits'])==1
+          units['StrictReadingRecordJSON.swift']=change(units['StrictReadingRecordJSON.swift'],field)
+          q=ep+'ExistingFlowFieldLexicalFixture.swift'
+          assert e['fixture']=={'path':q,'sha':'b15214e70f3dc22a2bc3fd9c0e420ed712c1ba05','expectedMarker':'E02_EXISTING_FLOW_FIELD_LEXICAL_FIXTURE_OK'}
+          get(q,e['fixture']['sha'])
+          vp='ci/e02-continuous-printed-visited-lexical-draft/'
+          v=json.loads(get(vp+'recipe.json','709eff822d0bc6ea9d52fa5d3aebf51ac49031ed'))
+          get(vp+'README.md','df9b8e249dcd4023d5edaa107f6cd21ed589ce0b')
+          assert v['base_commit']=='18eeac58a35ece787802b6d7dfa715eb92661281'
+          assert v['scope']=='DORMANT_EXISTING_CONTINUOUS_PRINTED_VISITED_UNION_ONLY'
+          assert v['prior']=={'path':ep+'recipe.json','sha':'069a45bd2ead5a138a1593cffce47fdd1b99ac87','selectedStrict':'d3c1ee128f34f3cfbade2606e5fa950304ca8224'}
+          assert v['source_pins']=={'DuoReader/ContinuousReader.swift':'aa16a281c5832595776c5cbf9b1568ab05bed790','DuoReader/ChapterPagination.swift':'0eaffcebc00d922a16421ca8a59fd44b4e3ea797','DuoReader/ReadingRecord.swift':'fd912b6e91bb853492c786a1d42407eb2593cd69','DuoReader/LibraryTexts.swift':'a23da62f5e8fdc6b1e89899b8347fa7d6cf6dcd4','DuoReader/ReadingWindow.swift':'df8464470469fd4fa812c326450d657ce5c6f25c','DuoReader/ReaderLayout.swift':'4672ad29ff316274d0978520928bb2db875239a4','ci/e02-continuous-pair-lexical-draft/recipe.json':'70560656440538980c2bd6724fc13777ff5eaf6b'}
+          for q,h in v['source_pins'].items(): get(q,h)
+          assert {q.removesuffix('.swift'):blob(b) for q,b in units.items()}==v['selected']
+          visit=v['edit']
+          assert visit['path']==strict and visit['input_sha']==blob(units['StrictReadingRecordJSON.swift'])=='d3c1ee128f34f3cfbade2606e5fa950304ca8224' and visit['output_sha']=='d67327f5c8ca244deac060fb8fe14f2443eba88f' and len(visit['edits'])==1
+          units['StrictReadingRecordJSON.swift']=change(units['StrictReadingRecordJSON.swift'],visit)
+          q=vp+'ContinuousPrintedVisitedLexicalFixture.swift'
+          assert v['fixture']=={'path':q,'sha':'75c32aef082033a322180a6e596eef9f84da7f71','expectedMarker':'E02_CONTINUOUS_PRINTED_VISITED_LEXICAL_FIXTURE_OK'}
+          get(q,v['fixture']['sha'])
+          pp='ci/continuous-pin-lexical-array-draft/'
+          v=json.loads(get(pp+'recipe.json','a287ff20cce67b75c0b171b55cade51a04b5ca13'))
+          assert v['baseCommit']=='73c19d92f053135ec78929a45deb21e06a7e133f'
+          assert v['sourcePins']=={"DuoReader/ReadingRecord.swift":"fd912b6e91bb853492c786a1d42407eb2593cd69","DuoReader/LibraryTexts.swift":"a23da62f5e8fdc6b1e89899b8347fa7d6cf6dcd4","DuoReader/ReadingWindow.swift":"df8464470469fd4fa812c326450d657ce5c6f25c","DuoReader/ReaderLayout.swift":"4672ad29ff316274d0978520928bb2db875239a4","ci/e01-record-json-admission-draft/StrictReadingRecordJSON.swift":"823f079f91d48458a276ccab197221f6b0c016b8","ci/pdf-anchor-lexical-admission-draft/recipe.json":"ae5ebce765fce7ca0a000a26a3c5b1a498d9196e","ci/e01-strict-atlas-read-draft/recipe.json":"88022f17943c08520934dfd1ad731e367964cde0","ci/owned-reader-note-typed-draft/recipe.json":"ec698d56f6ab064eff8a4d0a4081955183247297","ci/e02-bundled-note-cross-entry-authority-draft/FIXED_PAGE_TOKEN.review.json":"b9bee6de88d83cdb284a78874eeaf2ec4d87b7d0","ci/e02-bundled-note-cross-entry-authority-draft/FIXED_VISITED_LEXICAL.review.json":"044ed4b8330b3fede6d668cee0bef5fac689d5da","ci/e02-bundled-note-cross-entry-authority-draft/FIXED_FIRST_VISIT.review.json":"c4e87f997e19ecd6153f646f22cbb85c6af4ae61","ci/e02-bundled-note-cross-entry-authority-draft/FIXED_NOTE_LEXICAL_PERSONAL.review.json":"aeee6ea0f185c669f75cf765d2b4921255c4764a","ci/e02-bundled-note-cross-entry-authority-draft/FIXED_NOTE_LEXICAL_DELETE.review.json":"4f39364d9c59c74d3839b91df748c94ce6b0ccb9","ci/e02-bundled-note-cross-entry-authority-draft/LIBRARY_NEW_INSERTION.review.json":"ddb8c38b24f0a98f81dd9c70d22461d6ab8b42cf","ci/e02-continuous-pair-lexical-draft/recipe.json":"70560656440538980c2bd6724fc13777ff5eaf6b","ci/continuous-pin-exact-identity-draft/recipe.json":"9f9fdfbd3dbb2d34cee5b6e8b0d06d6cc3489d70"}
+          for q,h in v['sourcePins'].items(): get(q,h)
+          assert v['strictStages']==[["ci/pdf-anchor-lexical-admission-draft/recipe.json","229c15a29f4279166b3c94d713381af28ce75b0f",1],["ci/e01-strict-atlas-read-draft/recipe.json","fd27fa191b0fd95e23f764c434a1985371e16811",2],["ci/e02-bundled-note-cross-entry-authority-draft/FIXED_PAGE_TOKEN.review.json","c32b246f45d3ef8e73c30ac5b4b7c820b1a36989",1],["ci/e02-bundled-note-cross-entry-authority-draft/FIXED_VISITED_LEXICAL.review.json","dab407b80127e86a35a04575d2db388172d620ee",1],["ci/e02-bundled-note-cross-entry-authority-draft/FIXED_FIRST_VISIT.review.json","c56295b84a661fafd35aa745c36c99f66b07eca5",5],["ci/e02-bundled-note-cross-entry-authority-draft/FIXED_NOTE_LEXICAL_PERSONAL.review.json","829c781807f5c19e18b987a5e61b66b9f54ef6f7",1],["ci/e02-bundled-note-cross-entry-authority-draft/FIXED_NOTE_LEXICAL_DELETE.review.json","afc57e3d9f2bde6a8c76a017063cdc050069b1b7",1],["ci/e02-bundled-note-cross-entry-authority-draft/LIBRARY_NEW_INSERTION.review.json","3a2a54704be4f57a427b50cbc50f1a45dabf8464",1]]
+          assert v['strictSelected']==blob(pair_gate)=='23d13035eb1e566b99b67f7338ef4ca3a0c211da'
+          assert v['recordPrior']==blob(record)=='28a8c7d20c95ba40627394c6268f5e69f039d305'
+          assert v['pinPriorRecipe']=='ci/continuous-pin-exact-identity-draft/recipe.json'
+          pin=json.loads(get(v['pinPriorRecipe'],'9f9fdfbd3dbb2d34cee5b6e8b0d06d6cc3489d70'))
+          assert pin['sourcePins']=={"DuoReader/ReadingRecord.swift":"fd912b6e91bb853492c786a1d42407eb2593cd69","ci/owned-reader-note-typed-draft/recipe.json":"ec698d56f6ab064eff8a4d0a4081955183247297","DuoReader/ReaderLayout.swift":"4672ad29ff316274d0978520928bb2db875239a4","DuoReader/ReadingWindow.swift":"df8464470469fd4fa812c326450d657ce5c6f25c"}
+          for q,h in pin['sourcePins'].items(): get(q,h)
+          assert pin['selected']=={"path":"DuoReader/ReadingRecord.swift","priorRecipe":"ci/owned-reader-note-typed-draft/recipe.json","priorOutput":"de6001158fc53a3df21c48c02a679da86b7518d9"}
+          assert len(pin['edits'])==3
+          def edits(b,seq):
+              start=b
+              for e in seq:
+                  a,z=e['before'].encode(),e['after'].encode()
+                  assert a and z and b.count(a)==1
+                  b=b.replace(a,z,1)
+              back=b
+              for e in reversed(seq):
+                  a,z=e['before'].encode(),e['after'].encode()
+                  assert back.count(z)==1
+                  back=back.replace(z,a,1)
+              assert back==start
+              return b
+          pre=bound(inputs[rec],selected(recipe('ci/owned-reader-note-typed-draft/recipe.json'),rec),'de6001158fc53a3df21c48c02a679da86b7518d9',1)
+          first=edits(record,pin['edits'])
+          second=edits(edits(pre,pin['edits']),selected(i,rec)['edits'])
+          assert first==second and blob(first)==v['recordComposed']=='a3cfbc81f33b31bee87d33452385b7e1fadd78e0'
+          units['ReadingRecord.swift']=first
+          pe=v['edit']
+          assert pe['path']==strict and pe['input_sha']==v['strictSelected'] and pe['output_sha']=='89c69b01c449d3a34cd635c6c08287b26931c2d5'
+          isolated_pin=change(pair_gate,dict(input_sha=pe['input_sha'],output_sha=pe['output_sha'],edits=[pe]))
+          assert blob(isolated_pin)=='89c69b01c449d3a34cd635c6c08287b26931c2d5'
+          get(pp+'README.md','c7195fc91ecbfba07d8abc9bd6886d7d6fde365c')
+          assert v['fixture']=='ContinuousPinLexicalFixtures.swift' and v['fixtureExpectedBlob']=='86bcc49d088f20bf8d069ceb512a6aa2ac48104c'
+          get(pp+v['fixture'],v['fixtureExpectedBlob'])
+          assert len(field['edits'])==len(visit['edits'])==1
+          assert field['edits'][0]['before']==visit['edits'][0]['before']==pe['before']
+          canonical=edits(units['StrictReadingRecordJSON.swift'],[pe])
+          alternate=edits(isolated_pin,field['edits']+visit['edits'])
+          assert blob(canonical)=='f4f12eb48460dddf5f3fa53469540c4e9c9b8fce'
+          assert blob(alternate)=='43e277a877daa52bc698f0ae159b3da7ecedc100'
+          assert edits(pair_gate,field['edits']+visit['edits']+[pe])==canonical
+          assert edits(pair_gate,[pe]+field['edits']+visit['edits'])==alternate
+          # All three independently checked declarations are exact permutations
+          # of insertion blocks at the same original anchor.
+          additions=[e['after'].encode().removesuffix(e['before'].encode()) for e in field['edits']+visit['edits']+[pe]]
+          anchor=pe['before'].encode()
+          assert all(a and pair_gate.count(a)==0 for a in additions) and pair_gate.count(anchor)==1
+          assert pair_gate.replace(anchor,b''.join(additions)+anchor,1)==canonical
+          assert pair_gate.replace(anchor,additions[2]+additions[0]+additions[1]+anchor,1)==alternate
+          units['StrictReadingRecordJSON.swift']=canonical
+          cp2='ci/e02-combined-continuous-lexical-draft/'
+          cm=json.loads(get(cp2+'recipe.json','8d98a60ffa4f4a8252a9bef5949b029f2b2e338e'))
+          get(cp2+'README.md','1b2ac646e6b574238e2d84e6e026f2bf7ae40481')
+          assert cm['base_commit']=='c0f8afa0915527ccff8a1142a661fc9cd8de5e4c' and cm['scope']=='DORMANT_COMBINED_SOURCE_FIXTURE_ONLY_NO_PRODUCT_EDIT'
+          assert cm['source_pins']==v['sourcePins']|{ep+'recipe.json':'069a45bd2ead5a138a1593cffce47fdd1b99ac87',vp+'recipe.json':'709eff822d0bc6ea9d52fa5d3aebf51ac49031ed',pp+'recipe.json':'a287ff20cce67b75c0b171b55cade51a04b5ca13'}
+          assert len(cm['source_pins'])==19
+          for q,h in cm['source_pins'].items(): get(q,h)
+          assert cm['strict_stages'][-1]['composed_output']==blob(canonical) and cm['strict_alternate_order']['output']==blob(alternate)
+          assert cm['record_stages']['output']==blob(first) and cm['record_stages']['reversedAlsoExact'] is True
+          assert {q.removesuffix('.swift'):blob(b) for q,b in units.items()}==cm['selected']
+          q=cp2+'CombinedContinuousLexicalFixture.swift'
+          assert cm['fixture']=={'path':q,'sha':'ff5e6b42ef632b69cefed344586b3159acd04cb1','expectedMarker':'E02_COMBINED_CONTINUOUS_LEXICAL_FIXTURE_OK'}
+          get(q,cm['fixture']['sha'])
+          dp='ci/e02-bundled-root-command-dispatcher-draft/'
+          dm=json.loads(get(dp+'SOURCE_PINS.review.json','4e9fe31e29e5ec77d52abc8192e34075bb538bc3'))
+          assert dm['base_commit']=='055b1f94af03bc8350f6e187493d21bad355a17c'
+          assert dm['scope']=='DORMANT_ACTUAL_TYPED_COMMAND_PROJECTION_AND_LIBRARY_RESERVATION_ONLY'
+          assert dm['source_pins']=={"DuoReader/DuoReaderApp.swift":"016e75ab3f5888f3d121016eb8859f39d3468cd2","DuoReader/LibraryTexts.swift":"a23da62f5e8fdc6b1e89899b8347fa7d6cf6dcd4","DuoReader/LibraryView.swift":"73ee907b5a7f391022f3b0da3a3c312057e6f882","DuoReader/KnowledgeMap.swift":"5b6ac368dc28c10bb3920a035b4a8bccd64c520d","DuoReader/StarAtlas.swift":"80bc6bc0434229547419dde5eba4ec48cd277a3d","DuoReader/ReadingNote.swift":"fda1448452e203b3c16af12a23a6a03a5f157586","DuoReader/SpreadReader.swift":"744cebd38fe9bdef75637e9a1d498727c0052a25","DuoReader/ReadingRecord.swift":"fd912b6e91bb853492c786a1d42407eb2593cd69","DuoReader/ReadingWindow.swift":"df8464470469fd4fa812c326450d657ce5c6f25c","DuoReader/ReaderLayout.swift":"4672ad29ff316274d0978520928bb2db875239a4","ci/e01-record-json-admission-draft/StrictReadingRecordJSON.swift":"823f079f91d48458a276ccab197221f6b0c016b8","ci/pdf-anchor-lexical-admission-draft/recipe.json":"ae5ebce765fce7ca0a000a26a3c5b1a498d9196e","ci/e01-strict-atlas-read-draft/recipe.json":"88022f17943c08520934dfd1ad731e367964cde0","ci/owned-reader-note-typed-draft/recipe.json":"ec698d56f6ab064eff8a4d0a4081955183247297","ci/e02-bundled-note-cross-entry-authority-draft/FIXED_PAGE_TOKEN.review.json":"b9bee6de88d83cdb284a78874eeaf2ec4d87b7d0","ci/e02-bundled-note-cross-entry-authority-draft/FIXED_VISITED_LEXICAL.review.json":"044ed4b8330b3fede6d668cee0bef5fac689d5da","ci/e02-bundled-note-cross-entry-authority-draft/FIXED_FIRST_VISIT.review.json":"c4e87f997e19ecd6153f646f22cbb85c6af4ae61","ci/e02-bundled-note-cross-entry-authority-draft/FIXED_NOTE_LEXICAL_PERSONAL.review.json":"aeee6ea0f185c669f75cf765d2b4921255c4764a","ci/e02-bundled-note-cross-entry-authority-draft/FIXED_NOTE_LEXICAL_DELETE.review.json":"4f39364d9c59c74d3839b91df748c94ce6b0ccb9","ci/e02-bundled-note-cross-entry-authority-draft/BundledFixedPageNoteTransition.swift":"70626c1d13ddf26f923dddbbe42c2e3ffd283d56","ci/e02-bundled-note-cross-entry-authority-draft/BundledLibraryNoteReservationV2.swift":"6fba4c83627bb98f3d8abf4118452cef81a2774e","ci/e02-bundled-note-cross-entry-authority-draft/LIBRARY_SOURCE_ADMISSION_PINS.review.json":"14503497a9d43b97ff4b762279a16d12c8098286","ci/e02-bundled-note-cross-entry-authority-draft/NEW_NOTE_BOUNDARY.review.md":"6338a81fa59ea348b2b4d61604ebf400c8c83e02","ci/e02-bundled-note-cross-entry-authority-draft/BundledLibrarySourceAdmission.swift":"040b8d87c991cdabc29e9c1724eab22e8361b8fc","ci/e02-bundled-note-cross-entry-authority-draft/LIBRARY_NEW_SOURCE_ADMISSION.review.json":"2a1441ca0b9b0ed64f16a54d83a1deabdf78d915","ci/e02-bundled-note-cross-entry-authority-draft/BundledLibraryNewSourceAdmissionFixtures.swift":"9595a04def11adefe8654abbeea4209af8767c34","ci/e02-bundled-note-cross-entry-authority-draft/LIBRARY_NEW_RESERVATION.review.json":"89a79b91d4dd6e382fe138c46d94040dc23a24bc","ci/e02-bundled-note-cross-entry-authority-draft/BundledLibraryNewReservationFixtures.swift":"ffa782250305e93e47d75693534747762db62bcc","ci/e02-bundled-note-cross-entry-authority-draft/LIBRARY_NEW_INSERTION.review.json":"ddb8c38b24f0a98f81dd9c70d22461d6ab8b42cf","ci/e02-bundled-note-cross-entry-authority-draft/BundledLibraryNewInsertionFixtures.swift":"277ea6979d933a3d91b1535488fc23a8a2ae071c","DuoReader/ReaderScreen.swift":"407216f2160bffe7c68f966f095d2d1c977b1992","DuoReader/ContinuousReader.swift":"aa16a281c5832595776c5cbf9b1568ab05bed790","DuoReader/ShelfView.swift":"e6eb00a5ad3e8abbb90fa9c5a191d0fcf3ec5284","ci/e02-bundled-root-fixture-authority-draft/SOURCE_PINS.review.json":"7b1ae1fbec52090c7a05419db5dc895b89cbdc60","ci/e02-bundled-root-fixture-authority-draft/BundledRecordFixtureAuthority.swift":"93ca24118d69691bdca86f910e73ade0df542c31","ci/e02-bundled-root-fixture-authority-draft/BundledRecordFixtureAuthorityChecks.swift":"1a467151c892994a8618a1401db1aec1d35d4c89","ci/e02-bundled-root-fixture-authority-draft/PROCESS_RECEIPT.review.json":"6b2fd9cc269b491deb296b4252d67095405aab66","ci/e02-bundled-root-fixture-authority-draft/BundledRecordProcessReceiptChecks.swift":"8a1d4f58f7f4b543d99ee9180c422e551a53adb8","ci/e02-bundled-root-fixture-authority-draft/PROCESS_RECEIPT_DIAGNOSTIC.review.json":"061c80e3158651481ed40402007d7bf74f67a1cd","ci/e02-bundled-root-fixture-authority-draft/BundledRecordProcessDiagnosticChecks.swift":"0f87e2268744452e1ef84a78701adf83e3510633","ci/e02-continuous-pair-lexical-draft/recipe.json":"70560656440538980c2bd6724fc13777ff5eaf6b","ci/continuous-pin-exact-identity-draft/recipe.json":"9f9fdfbd3dbb2d34cee5b6e8b0d06d6cc3489d70","ci/e02-existing-flow-field-lexical-draft/recipe.json":"069a45bd2ead5a138a1593cffce47fdd1b99ac87","ci/e02-continuous-printed-visited-lexical-draft/recipe.json":"709eff822d0bc6ea9d52fa5d3aebf51ac49031ed","ci/continuous-pin-lexical-array-draft/recipe.json":"a287ff20cce67b75c0b171b55cade51a04b5ca13","ci/e02-combined-continuous-lexical-draft/recipe.json":"8d98a60ffa4f4a8252a9bef5949b029f2b2e338e","ci/e02-combined-continuous-lexical-draft/CombinedContinuousLexicalFixture.swift":"ff5e6b42ef632b69cefed344586b3159acd04cb1","ci/e02-combined-continuous-lexical-draft/README.md":"1b2ac646e6b574238e2d84e6e026f2bf7ae40481","ci/e02-bundled-file-process-receipt-draft/ROOT_ADAPTER_BOUNDARY.review.md":"4aef598fd4d7458ead6d055b5c052446b5cf8db6","ci/e02-bundled-file-process-receipt-draft/MIGRATION_BOUNDARY.review.md":"a49dac981ce4c2bd150a0401f23ee80e0df4c648"} and len(dm['source_pins'])==50
+          for p,h in dm['source_pins'].items(): get(p,h)
+          assert dm['combinedRecipe']=={'path':cp2+'recipe.json','sha':'8d98a60ffa4f4a8252a9bef5949b029f2b2e338e'}
+          for q in ['BundledFixedPageNoteTransition.swift','BundledLibraryNoteReservationV2.swift','BundledLibrarySourceAdmission.swift']:
+              units[q]=items[q]
+          assert {q.removesuffix('.swift'):blob(b) for q,b in units.items()}==dm['selected']=={"ReadingRecord":"a3cfbc81f33b31bee87d33452385b7e1fadd78e0","StrictReadingRecordJSON":"f4f12eb48460dddf5f3fa53469540c4e9c9b8fce","LibraryTexts":"a23da62f5e8fdc6b1e89899b8347fa7d6cf6dcd4","ReadingWindow":"df8464470469fd4fa812c326450d657ce5c6f25c","ReaderLayout":"4672ad29ff316274d0978520928bb2db875239a4","BundledFixedPageNoteTransition":"d676692d099e88a3645cc387dae72f80db052c92","BundledLibrarySourceAdmission":"525feefabcb9c45a766d0e4292004f77eaa091ff","BundledLibraryNoteReservationV2":"ce70bb15f364f864d41ac78114bbdc1695b8614a"}
+          assert dm['helper']=={'path':dp+'BundledRootCommandDispatcher.swift','sha':'a88ff27b77917acb675d7a7d81bc6bef85294929'}
+          assert dm['fixture']=={'path':dp+'BundledRootDispatcherFixture.swift','sha':'a5c2d5ceaa596623f297f674517a0f3c0021c9d7','expectedMarker':'E02_BUNDLED_ROOT_COMMAND_DISPATCHER_PROPOSAL_ONLY_OK'}
+          dispatch=get(dm['helper']['path'],dm['helper']['sha'])
+          get(dm['fixture']['path'],dm['fixture']['sha'])
+          get(dp+'README.md','016169099ec2ce993e95cde8cbef4344c303d384')
+          oj='ci/e02-original-bookmark-jump-dispatch-draft/'
+          r=json.loads(get(oj+'recipe.json','6f6fa0193aec37dec48355770428724e25d14dac'))
+          assert r['baseCommit']=='e3ee4a7693173d7ace48175b634ef97807441b89'
+          assert r['sourcePins']=={"DuoReader/DuoReaderApp.swift":"016e75ab3f5888f3d121016eb8859f39d3468cd2","DuoReader/LibraryTexts.swift":"a23da62f5e8fdc6b1e89899b8347fa7d6cf6dcd4","DuoReader/LibraryView.swift":"73ee907b5a7f391022f3b0da3a3c312057e6f882","DuoReader/KnowledgeMap.swift":"5b6ac368dc28c10bb3920a035b4a8bccd64c520d","DuoReader/StarAtlas.swift":"80bc6bc0434229547419dde5eba4ec48cd277a3d","DuoReader/ReadingNote.swift":"fda1448452e203b3c16af12a23a6a03a5f157586","DuoReader/SpreadReader.swift":"744cebd38fe9bdef75637e9a1d498727c0052a25","DuoReader/ReadingRecord.swift":"fd912b6e91bb853492c786a1d42407eb2593cd69","DuoReader/ReadingWindow.swift":"df8464470469fd4fa812c326450d657ce5c6f25c","DuoReader/ReaderLayout.swift":"4672ad29ff316274d0978520928bb2db875239a4","ci/e01-record-json-admission-draft/StrictReadingRecordJSON.swift":"823f079f91d48458a276ccab197221f6b0c016b8","ci/pdf-anchor-lexical-admission-draft/recipe.json":"ae5ebce765fce7ca0a000a26a3c5b1a498d9196e","ci/e01-strict-atlas-read-draft/recipe.json":"88022f17943c08520934dfd1ad731e367964cde0","ci/owned-reader-note-typed-draft/recipe.json":"ec698d56f6ab064eff8a4d0a4081955183247297","ci/e02-bundled-note-cross-entry-authority-draft/FIXED_PAGE_TOKEN.review.json":"b9bee6de88d83cdb284a78874eeaf2ec4d87b7d0","ci/e02-bundled-note-cross-entry-authority-draft/FIXED_VISITED_LEXICAL.review.json":"044ed4b8330b3fede6d668cee0bef5fac689d5da","ci/e02-bundled-note-cross-entry-authority-draft/FIXED_FIRST_VISIT.review.json":"c4e87f997e19ecd6153f646f22cbb85c6af4ae61","ci/e02-bundled-note-cross-entry-authority-draft/FIXED_NOTE_LEXICAL_PERSONAL.review.json":"aeee6ea0f185c669f75cf765d2b4921255c4764a","ci/e02-bundled-note-cross-entry-authority-draft/FIXED_NOTE_LEXICAL_DELETE.review.json":"4f39364d9c59c74d3839b91df748c94ce6b0ccb9","ci/e02-bundled-note-cross-entry-authority-draft/BundledFixedPageNoteTransition.swift":"70626c1d13ddf26f923dddbbe42c2e3ffd283d56","ci/e02-bundled-note-cross-entry-authority-draft/BundledLibraryNoteReservationV2.swift":"6fba4c83627bb98f3d8abf4118452cef81a2774e","ci/e02-bundled-note-cross-entry-authority-draft/LIBRARY_SOURCE_ADMISSION_PINS.review.json":"14503497a9d43b97ff4b762279a16d12c8098286","ci/e02-bundled-note-cross-entry-authority-draft/NEW_NOTE_BOUNDARY.review.md":"6338a81fa59ea348b2b4d61604ebf400c8c83e02","ci/e02-bundled-note-cross-entry-authority-draft/BundledLibrarySourceAdmission.swift":"040b8d87c991cdabc29e9c1724eab22e8361b8fc","ci/e02-bundled-note-cross-entry-authority-draft/LIBRARY_NEW_SOURCE_ADMISSION.review.json":"2a1441ca0b9b0ed64f16a54d83a1deabdf78d915","ci/e02-bundled-note-cross-entry-authority-draft/BundledLibraryNewSourceAdmissionFixtures.swift":"9595a04def11adefe8654abbeea4209af8767c34","ci/e02-bundled-note-cross-entry-authority-draft/LIBRARY_NEW_RESERVATION.review.json":"89a79b91d4dd6e382fe138c46d94040dc23a24bc","ci/e02-bundled-note-cross-entry-authority-draft/BundledLibraryNewReservationFixtures.swift":"ffa782250305e93e47d75693534747762db62bcc","ci/e02-bundled-note-cross-entry-authority-draft/LIBRARY_NEW_INSERTION.review.json":"ddb8c38b24f0a98f81dd9c70d22461d6ab8b42cf","ci/e02-bundled-note-cross-entry-authority-draft/BundledLibraryNewInsertionFixtures.swift":"277ea6979d933a3d91b1535488fc23a8a2ae071c","DuoReader/ReaderScreen.swift":"407216f2160bffe7c68f966f095d2d1c977b1992","DuoReader/ContinuousReader.swift":"aa16a281c5832595776c5cbf9b1568ab05bed790","DuoReader/ShelfView.swift":"e6eb00a5ad3e8abbb90fa9c5a191d0fcf3ec5284","ci/e02-bundled-root-fixture-authority-draft/SOURCE_PINS.review.json":"7b1ae1fbec52090c7a05419db5dc895b89cbdc60","ci/e02-bundled-root-fixture-authority-draft/BundledRecordFixtureAuthority.swift":"93ca24118d69691bdca86f910e73ade0df542c31","ci/e02-bundled-root-fixture-authority-draft/BundledRecordFixtureAuthorityChecks.swift":"1a467151c892994a8618a1401db1aec1d35d4c89","ci/e02-bundled-root-fixture-authority-draft/PROCESS_RECEIPT.review.json":"6b2fd9cc269b491deb296b4252d67095405aab66","ci/e02-bundled-root-fixture-authority-draft/BundledRecordProcessReceiptChecks.swift":"8a1d4f58f7f4b543d99ee9180c422e551a53adb8","ci/e02-bundled-root-fixture-authority-draft/PROCESS_RECEIPT_DIAGNOSTIC.review.json":"061c80e3158651481ed40402007d7bf74f67a1cd","ci/e02-bundled-root-fixture-authority-draft/BundledRecordProcessDiagnosticChecks.swift":"0f87e2268744452e1ef84a78701adf83e3510633","ci/e02-continuous-pair-lexical-draft/recipe.json":"70560656440538980c2bd6724fc13777ff5eaf6b","ci/continuous-pin-exact-identity-draft/recipe.json":"9f9fdfbd3dbb2d34cee5b6e8b0d06d6cc3489d70","ci/e02-existing-flow-field-lexical-draft/recipe.json":"069a45bd2ead5a138a1593cffce47fdd1b99ac87","ci/e02-continuous-printed-visited-lexical-draft/recipe.json":"709eff822d0bc6ea9d52fa5d3aebf51ac49031ed","ci/continuous-pin-lexical-array-draft/recipe.json":"a287ff20cce67b75c0b171b55cade51a04b5ca13","ci/e02-combined-continuous-lexical-draft/recipe.json":"8d98a60ffa4f4a8252a9bef5949b029f2b2e338e","ci/e02-combined-continuous-lexical-draft/CombinedContinuousLexicalFixture.swift":"ff5e6b42ef632b69cefed344586b3159acd04cb1","ci/e02-combined-continuous-lexical-draft/README.md":"1b2ac646e6b574238e2d84e6e026f2bf7ae40481","ci/e02-bundled-file-process-receipt-draft/ROOT_ADAPTER_BOUNDARY.review.md":"4aef598fd4d7458ead6d055b5c052446b5cf8db6","ci/e02-bundled-file-process-receipt-draft/MIGRATION_BOUNDARY.review.md":"a49dac981ce4c2bd150a0401f23ee80e0df4c648","ci/e02-bundled-root-command-dispatcher-draft/SOURCE_PINS.review.json":"4e9fe31e29e5ec77d52abc8192e34075bb538bc3","ci/e02-bundled-root-command-dispatcher-draft/BundledRootCommandDispatcher.swift":"a88ff27b77917acb675d7a7d81bc6bef85294929","ci/e02-bundled-root-command-dispatcher-draft/BundledRootDispatcherFixture.swift":"a5c2d5ceaa596623f297f674517a0f3c0021c9d7"}
+          for q,h in r['sourcePins'].items(): get(q,h)
+          assert r['dependencyManifest']=={'path':dp+'SOURCE_PINS.review.json','sha':'4e9fe31e29e5ec77d52abc8192e34075bb538bc3'}
+          assert r['selected']==dm['selected']
+          e=r['edit']
+          assert e['path']==dm['helper']['path'] and e['input_sha']==blob(dispatch)=='a88ff27b77917acb675d7a7d81bc6bef85294929' and e['output_sha']=='0ec40f378c76ae7d2bed50c23383f3dc1ac4b327' and len(e['edits'])==2
+          units['BundledRootCommandDispatcher.swift']=change(dispatch,e)
+          assert r['fixture']=={"path":"BundledOriginalBookmarkJumpDispatcherFixture.swift","sha":"867b633f738ce2cb7ce713d5b5e917e566dd8741","expectedMarker":"E02_ORIGINAL_BOOKMARK_JUMP_DISPATCH_PROPOSAL_ONLY_OK"}
+          units[r['fixture']['path']]=get(oj+r['fixture']['path'],r['fixture']['sha'])
+          get(oj+'README.md','fc8381c593bec4cdbe42d6ff6033c016e2dd866d')
+          assert set(units)=={'ReadingWindow.swift','ReaderLayout.swift','ReadingRecord.swift','StrictReadingRecordJSON.swift','LibraryTexts.swift','BundledFixedPageNoteTransition.swift','BundledLibraryNoteReservationV2.swift','BundledLibrarySourceAdmission.swift','BundledRootCommandDispatcher.swift','BundledOriginalBookmarkJumpDispatcherFixture.swift'}
+          for q,b in units.items(): (Path('fixtures')/q).write_bytes(b)
+          PY
+          printf 'DUO_ORIGINAL_BOOKMARK_JUMP stage=PIN result=PASS compile_units=10 source_pins=53 selected_dependency_pins=44 both_order_checks=2\n'
+          stage=IMAGE
+          image=docker.io/library/swift@sha256:dea1cda968f50709f8a40d68efc84248c2402a12ec03bf2b0ca76cbafc939a39
+          timeout 160s docker pull -q "$image" >image.log 2>&1
+          stage=ISOLATED
+          timeout 260s docker run --rm -i --pull=never --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges --user "$(id -u):$(id -g)" \
+            --tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777,size=512m \
+            --mount "type=bind,src=$PWD/fixtures,dst=/fixtures,readonly" --workdir /fixtures \
+            -e HOME=/tmp -e CLANG_MODULE_CACHE_PATH=/tmp/module-cache "$image" /bin/bash -se <<'SWIFT'
+          set -euo pipefail
+          stage=VERSION
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_ORIGINAL_BOOKMARK_JUMP stage=%s result=FAIL\n" "$stage"; fi; exit "$rc"' EXIT
+          test "$(uname -m)" = x86_64
+          swiftc --version > /tmp/toolchain
+          grep -Eq 'Swift version 6\.4\.3([[:space:]]|$)' /tmp/toolchain
+          grep -Eq '^Target: x86_64-.*linux' /tmp/toolchain
+          printf 'DUO_ORIGINAL_BOOKMARK_JUMP stage=VERSION swift=6.4.3 platform=linux-x86_64 result=PASS\n'
+          stage=COMPILE
+          timeout 110s swiftc -swift-version 5 -parse-as-library -module-cache-path /tmp/module-cache ReadingWindow.swift ReaderLayout.swift ReadingRecord.swift StrictReadingRecordJSON.swift LibraryTexts.swift BundledFixedPageNoteTransition.swift BundledLibraryNoteReservationV2.swift BundledLibrarySourceAdmission.swift BundledRootCommandDispatcher.swift BundledOriginalBookmarkJumpDispatcherFixture.swift -o /tmp/fixed-fixture > /tmp/compile.log 2>&1
+          printf 'DUO_ORIGINAL_BOOKMARK_JUMP stage=COMPILE result=PASS\n'
+          stage=FIXTURE
+          rc=0
+          timeout 30s /tmp/fixed-fixture > /tmp/output.log 2>&1 || rc=$?
+          if [ "$rc" -ne 0 ]; then
+            grep -Eo '(BundledOriginalBookmarkJumpDispatcherFixture|BundledRootCommandDispatcher)\.swift:[0-9]+' /tmp/output.log | sort -u | head -8 || :
+            printf 'DUO_ORIGINAL_BOOKMARK_JUMP fixture_exit=%s\n' "$rc"
+            exit "$rc"
+          fi
+          test "$(cat /tmp/output.log)" = 'E02_ORIGINAL_BOOKMARK_JUMP_DISPATCH_PROPOSAL_ONLY_OK'
+          printf 'DUO_ORIGINAL_BOOKMARK_JUMP stage=FIXTURE result=PASS scope=EXACT_EXISTING_ORIGINAL_BOOKMARK_JUMP_PROPOSAL_ONLY\n'
+          SWIFT
