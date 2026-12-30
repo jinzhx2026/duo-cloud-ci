@@ -1,0 +1,225 @@
+name: Duo isolated A03 Noble signature status counts only
+on:
+  push:
+    branches: [codex/duo-provision-273-ci]
+    paths: [.github/workflows/duo-isolated-a03-noble-status-counts.yml]
+permissions: {}
+concurrency:
+  group: duo-isolated-a03-noble-status-counts
+  cancel-in-progress: false
+jobs:
+  qualify:
+    if: >-
+      github.repository == 'jinzhx2026/duo-cloud-ci' && github.event.repository.private == false &&
+      github.ref == 'refs/heads/codex/duo-provision-273-ci' && github.run_attempt == '1' &&
+      github.event.created == false && github.event.deleted == false && github.event.forced == false &&
+      github.event.before == 'f0a2cd41f62111265dd1e2d35cc9977a70cfb193' && github.event.head_commit.message == 'Observe isolated Noble signature status categories only'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Observe exact signed InRelease status category only
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$(id -u)" -ne 0
+          unset GH_TOKEN GITHUB_TOKEN || :
+          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+          t=$(mktemp -d /tmp/a03-public-verifier.XXXXXX)
+          trap 'rm -rf -- "$t"' EXIT
+          cd "$t"
+          mkdir -m700 docker-config
+          src='c4cf1e9df3801c8df1e5714f386a599e0e50cb20'
+          git init -q source
+          timeout 90s git -C source -c credential.helper= fetch -q --no-tags --depth=1 https://github.com/canonical/chisel-releases.git "$src" > fetch.log 2>&1
+          test "$(git -C source rev-parse "$src^{commit}")" = "$src"
+          test "$(git -C source rev-parse "$src^{tree}")" = ed75e59b49eed349c8068fc10f102a82e2d50242
+          test "$(git -C source rev-parse "$src:chisel.yaml")" = 205608959a4ad6f122ec9830779c829fc6ac5221
+          git -C source show "$src:chisel.yaml" > chisel.yaml
+          test "$(git -C source hash-object "$t/chisel.yaml")" = 205608959a4ad6f122ec9830779c829fc6ac5221
+          python3 -I -B - <<'PY'
+          from pathlib import Path
+          lines=Path("chisel.yaml").read_text(encoding="utf-8").splitlines()
+          if lines[16]!="    public-keys: [ubuntu-archive-key-2018]": raise SystemExit(2)
+          if lines[39]!="  # rsa4096/f6ecb3762474eda9d21b7022871920d1991bc93c 2018-09-17T15:01:46Z": raise SystemExit(2)
+          if lines[40:43]!=["  ubuntu-archive-key-2018:",'    id: "871920D1991BC93C"', "    armor: |"]: raise SystemExit(2)
+          rows=lines[43:72]
+          if len(rows)!=29 or any(x and not x.startswith("      ") for x in rows): raise SystemExit(2)
+          armor="\n".join(x[6:] for x in rows)+"\n"
+          if len(armor.encode("ascii"))!=1660 or not armor.startswith("-----BEGIN PGP PUBLIC KEY BLOCK-----\n") or not armor.endswith("-----END PGP PUBLIC KEY BLOCK-----\n"): raise SystemExit(2)
+          Path("archive.asc").write_bytes(armor.encode("ascii"))
+          PY
+          test "$(git -C source hash-object "$t/archive.asc")" = d4a243732b111804377029592c4d57c36c3eff5f
+          printf 'DUO_A03_PUBLIC_VERIFIER phase=PUBLIC_KEY_PIN outcome=PASS\n'
+          image='docker.io/library/buildpack-deps@sha256:cc27d29832d3944169129fa80d00825b0edd49bd00fcc9fe6d3d11f20c5d527d'
+          export DOCKER_CONFIG="$t/docker-config"
+          if ! timeout 100s docker pull --platform linux/amd64 "$image" > pull.log 2>&1; then
+            printf 'DUO_A03_PUBLIC_VERIFIER phase=IMAGE outcome=HOLD\n'; exit 1
+          fi
+          test "$(docker image inspect "$image" -f '{{.Os}} {{.Architecture}}')" = 'linux amd64'
+          docker image inspect "$image" -f '{{range .RepoDigests}}{{println .}}{{end}}' > image-digests
+          grep -Eq '^(docker.io/library/)?buildpack-deps@sha256:cc27d29832d3944169129fa80d00825b0edd49bd00fcc9fe6d3d11f20c5d527d$' image-digests
+          printf 'DUO_A03_PUBLIC_VERIFIER phase=IMAGE outcome=PINNED_AMD64\n'
+          cat > fetch.py <<'FETCH_PY'
+          import sys,urllib.request,ssl
+          from pathlib import Path
+          if len(sys.argv)!=4: raise SystemExit(2)
+          url,name,bound=sys.argv[1:]
+          base="https://security.ubuntu.com/ubuntu/"
+          import re
+          if url!=base+"dists/noble-security/InRelease" or name!="InRelease" or bound!="524288": raise SystemExit(2)
+          bound=int(bound)
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self,*args,**kw): return None
+          opener=urllib.request.build_opener(urllib.request.ProxyHandler({}),NoRedirect(),urllib.request.HTTPSHandler(context=ssl.create_default_context()))
+          req=urllib.request.Request(url,headers={"Accept-Encoding":"identity"})
+          with opener.open(req,timeout=10) as src, Path(name).open("xb") as f:
+              if src.status!=200 or src.geturl()!=url: raise SystemExit(2)
+              count=0
+              while True:
+                  chunk=src.read(min(65536,bound-count+1))
+                  if not chunk: break
+                  count+=len(chunk)
+                  if count>bound: raise SystemExit(2)
+                  f.write(chunk)
+          if count<=0: raise SystemExit(2)
+          FETCH_PY
+          cat > signed_package.py <<'PARSE_PY'
+          import hashlib,sys,re,datetime,email.utils,lzma
+          from pathlib import Path
+          def need(ok):
+              if not ok: raise ValueError("signed package eligibility HOLD")
+          def fields(text):
+              d={}; key=None
+              for line in text.splitlines():
+                  if line.startswith((" ","\t")):
+                      need(key is not None); d[key].append(line.strip());continue
+                  key,sep,val=line.partition(":")
+                  need(sep==":" and re.fullmatch(r"[A-Za-z0-9-]+",key) is not None and key not in d)
+                  d[key]=[val.strip()] if val.strip() else []
+              return d
+          def value(d,k):
+              v=d.get(k,[]);need(len(v)==1);return v[0]
+          def signed_release():
+              raw=Path("Release").read_bytes();need(0<len(raw)<=524288)
+              d=fields(raw.decode("ascii","strict").strip("\n"))
+              for k,v in {"Origin":"Ubuntu","Label":"Ubuntu","Suite":"noble-security","Version":"24.04","Codename":"noble","Acquire-By-Hash":"yes"}.items():need(value(d,k)==v)
+              need(value(d,"Architectures").split().count("amd64")==1 and value(d,"Components").split().count("universe")==1)
+              def stamp(k):
+                  x=email.utils.parsedate_to_datetime(value(d,k));need(x.tzinfo is not None);return x.timestamp()
+              now=datetime.datetime.now(datetime.timezone.utc).timestamp()
+              pub=stamp("Date");need(now-86400<=pub<=now+10)
+              if "Valid-Until" in d:need(pub<stamp("Valid-Until") and now<=stamp("Valid-Until"))
+              refs={}
+              for row in d.get("SHA256",[]):
+                  m=re.fullmatch(r"([0-9a-f]{64})\s+([0-9]+)\s+([^\s]+)",row);need(m is not None)
+                  digest,size,path=m.groups();need(path not in refs);refs[path]=(digest,int(size))
+              packed=refs.get("universe/binary-amd64/Packages.xz");plain=refs.get("universe/binary-amd64/Packages")
+              need(packed is not None and plain is not None and 0<packed[1]<=4194304 and 0<plain[1]<=16777216)
+              return packed,plain
+          def check(raw,expected):
+              need((hashlib.sha256(raw).hexdigest(),len(raw))==expected)
+          mode=sys.argv[1]
+          packed,plain=signed_release()
+          if mode=="reference":
+              print(packed[0],packed[1])
+          else:raise SystemExit(2)
+          PARSE_PY
+          cat > verify.sh <<'VERIFY_SH'
+          umask 077
+          stage=UID
+          private_home=
+          status_report=
+          cleanup() {
+            rc=$?
+            trap - EXIT
+            if [ -n "$private_home" ]; then rm -rf -- "$private_home" || rc=1; fi
+            if [ "$rc" -ne 0 ]; then
+            if [ -n "$status_report" ]; then printf "%s\n" "$status_report"; else printf "DUO_A03_SIGNED_PACKAGE_DETAIL stage=%s outcome=HOLD\n" "$stage"; fi
+          fi
+            exit "$rc"
+          }
+          trap cleanup EXIT
+          test "$(id -u)" -ne 0
+          stage=OS_RELEASE
+          grep -Fx "ID=ubuntu" /etc/os-release >/dev/null
+          grep -Fx "VERSION_ID=\"24.04\"" /etc/os-release >/dev/null
+          stage=PRIVATE_HOME
+          private_home="$(mktemp -d /tmp/gnupg.XXXXXX)"
+          export HOME="$private_home" LC_ALL=C
+          stage=GPG_VERSION
+          gpg --version >/dev/null 2>&1
+          stage=GPGV_VERSION
+          gpgv --version >/dev/null 2>&1
+          stage=KEY_READ
+          gpg --no-options --homedir "$HOME" --batch --no-default-keyring --with-colons --show-keys --fingerprint /archive.asc > "$HOME/rows" 2>/dev/null
+          now="$(date -u +%s)"
+          stage=KEY_STATUS
+          awk -F: -v now="$now" '$1=="pub"{p++;if($2~/[reid]/||($7!=""&&($7!~/^[0-9]+$/||($7!=0&&$7<now))))bad=1}$1=="fpr"{f++;if($10!="F6ECB3762474EDA9D21B7022871920D1991BC93C")bad=1}$1=="sub"||$1=="sec"||$1=="ssb"{bad=1}END{exit !(p==1&&f==1&&!bad)}' "$HOME/rows"
+          stage=DEARMOR
+          gpg --no-options --homedir "$HOME" --batch --dearmor --output "$HOME/trusted.gpg" /archive.asc >/dev/null 2>&1
+          stage=GPGV_EXIT
+          gpgv --homedir "$HOME" --keyring "$HOME/trusted.gpg" --status-fd 1 --output "$HOME/Release" /InRelease > "$HOME/status" 2>/dev/null
+          now="$(date -u +%s)"
+          stage=STATUS_WHITELIST
+          status_report="$(awk '
+          function bucket(n){return n==0?"ZERO":n==1?"ONE":"MANY"}
+          function yes(n){return n?"YES":"NO"}
+          $1!="[GNUPG:]"{prefix++;next}
+          $2=="NEWSIG"{n++;next}
+          $2=="GOODSIG"{g++;next}
+          $2=="VALIDSIG"{v++;next}
+          $2=="KEY_CONSIDERED"||$2=="SIG_ID"{next}
+          $2=="PLAINTEXT"{p++;next}
+          $2=="PLAINTEXT_LENGTH"{l++;next}
+          $2=="VERIFICATION_COMPLIANCE_MODE"{c++;next}
+          $2=="POLICY_URL"||$2=="NOTATION_NAME"||$2=="NOTATION_FLAGS"||$2=="NOTATION_DATA"{a++;next}
+          $2=="TRUST_UNDEFINED"||$2=="TRUST_NEVER"||$2=="TRUST_MARGINAL"||$2=="TRUST_FULLY"||$2=="TRUST_ULTIMATE"{t++;next}
+          $2=="BADSIG"||$2=="ERRSIG"||$2=="EXPSIG"||$2=="EXPKEYSIG"||$2=="REVKEYSIG"||$2=="KEYEXPIRED"||$2=="SIGEXPIRED"||$2=="NO_PUBKEY"||$2=="NODATA"||$2=="FAILURE"||$2=="ERROR"{b++;next}
+          {o++}
+          END{printf "DUO_A03_SIGNATURE_STATUS_COUNTS NEWSIG=%s GOODSIG=%s VALIDSIG=%s PLAINTEXT=%s PLAINTEXT_LENGTH=%s COMPLIANCE=%s ANNOTATION=%s TRUST=%s BAD=%s OTHER=%s PREFIX=%s\n",bucket(n),bucket(g),bucket(v),yes(p),yes(l),yes(c),yes(a),yes(t),yes(b),yes(o),yes(prefix)}' "$HOME/status")"
+          awk '$1!="[GNUPG:]"{bad=1}$2=="NEWSIG"{n++}$2=="GOODSIG"{g++}$2=="VALIDSIG"{v++}$2!="NEWSIG"&&$2!="KEY_CONSIDERED"&&$2!="SIG_ID"&&$2!="GOODSIG"&&$2!="VALIDSIG"{bad=1}END{exit !(n==1&&g==1&&v==1&&!bad)}' "$HOME/status"
+          status_report=
+          stage=SIGNER_HASH_CLASS
+          awk '$2=="GOODSIG"&&$3!="871920D1991BC93C"&&$3!="F6ECB3762474EDA9D21B7022871920D1991BC93C"{bad=1}$2=="VALIDSIG"&&(NF!=12||$3!="F6ECB3762474EDA9D21B7022871920D1991BC93C"||$12!=$3||$10!=10||$11!="01"){bad=1}END{exit bad}' "$HOME/status"
+          stage=SIGNATURE_TIME
+          awk -v now="$now" '$2=="VALIDSIG"&&($5!~/^[0-9]+$/||$6!~/^[0-9]+$/||$5<now-86400||$5>now+10||($6!=0&&$6<now)){bad=1}END{exit bad}' "$HOME/status"
+          stage=ORIGINAL_STATUS
+          awk -v now="$now" '
+          $1!="[GNUPG:]"{bad=1}
+          $2=="NEWSIG"{n++}
+          $2=="GOODSIG"{g++;if($3!="871920D1991BC93C"&&$3!="F6ECB3762474EDA9D21B7022871920D1991BC93C")bad=1}
+          $2=="VALIDSIG"{v++;if(NF!=12||$3!="F6ECB3762474EDA9D21B7022871920D1991BC93C"||$12!=$3||$5!~/^[0-9]+$/||$6!~/^[0-9]+$/||$5<now-86400||$5>now+10||($6!=0&&$6<now)||$10!=10||$11!="01")bad=1}
+          $2!="NEWSIG"&&$2!="KEY_CONSIDERED"&&$2!="SIG_ID"&&$2!="GOODSIG"&&$2!="VALIDSIG"{bad=1}
+          END{exit !(n==1&&g==1&&v==1&&!bad)}' "$HOME/status"
+          stage=RELEASE_SIZE
+          size="$(stat -c %s "$HOME/Release")"
+          test "$size" -gt 0
+          test "$size" -le 524288
+          stage=COMPLETE
+          cat "$HOME/Release"
+          VERIFY_SH
+          base='https://security.ubuntu.com/ubuntu'
+          if ! timeout 45s env -i PATH=/usr/bin:/bin HOME="$t" LC_ALL=C python3 -I -B fetch.py "$base/dists/noble-security/InRelease" InRelease 524288 2> fetch-release.err; then
+            printf 'DUO_A03_SIGNED_PACKAGE phase=INRELEASE_FETCH outcome=HOLD\n'; exit 1
+          fi
+          if ! timeout 35s docker run --rm --pull=never --platform linux/amd64 --network=none --read-only --cap-drop=ALL --security-opt=no-new-privileges --user "$(id -u):$(id -g)" --tmpfs /tmp:rw,nosuid,nodev,noexec,size=16m --mount "type=bind,source=$t/archive.asc,target=/archive.asc,readonly" --mount "type=bind,source=$t/InRelease,target=/InRelease,readonly" --mount "type=bind,source=$t/verify.sh,target=/verify.sh,readonly" --entrypoint /bin/sh "$image" -e /verify.sh > Release 2> verify.err; then
+            detail="$(cat Release)"
+            if [[ "$detail" =~ ^DUO_A03_SIGNATURE_STATUS_COUNTS\ NEWSIG=(ZERO|ONE|MANY)\ GOODSIG=(ZERO|ONE|MANY)\ VALIDSIG=(ZERO|ONE|MANY)\ PLAINTEXT=(YES|NO)\ PLAINTEXT_LENGTH=(YES|NO)\ COMPLIANCE=(YES|NO)\ ANNOTATION=(YES|NO)\ TRUST=(YES|NO)\ BAD=(YES|NO)\ OTHER=(YES|NO)\ PREFIX=(YES|NO)$ ]]; then
+              printf '%s\n' "$detail"; exit 1
+            fi
+            case "$detail" in
+              'DUO_A03_SIGNED_PACKAGE_DETAIL stage=UID outcome=HOLD'|'DUO_A03_SIGNED_PACKAGE_DETAIL stage=OS_RELEASE outcome=HOLD'|'DUO_A03_SIGNED_PACKAGE_DETAIL stage=PRIVATE_HOME outcome=HOLD'|'DUO_A03_SIGNED_PACKAGE_DETAIL stage=GPG_VERSION outcome=HOLD'|'DUO_A03_SIGNED_PACKAGE_DETAIL stage=GPGV_VERSION outcome=HOLD'|'DUO_A03_SIGNED_PACKAGE_DETAIL stage=KEY_READ outcome=HOLD'|'DUO_A03_SIGNED_PACKAGE_DETAIL stage=KEY_STATUS outcome=HOLD'|'DUO_A03_SIGNED_PACKAGE_DETAIL stage=DEARMOR outcome=HOLD'|'DUO_A03_SIGNED_PACKAGE_DETAIL stage=GPGV_EXIT outcome=HOLD'|'DUO_A03_SIGNED_PACKAGE_DETAIL stage=STATUS_WHITELIST outcome=HOLD'|'DUO_A03_SIGNED_PACKAGE_DETAIL stage=SIGNER_HASH_CLASS outcome=HOLD'|'DUO_A03_SIGNED_PACKAGE_DETAIL stage=SIGNATURE_TIME outcome=HOLD'|'DUO_A03_SIGNED_PACKAGE_DETAIL stage=ORIGINAL_STATUS outcome=HOLD'|'DUO_A03_SIGNED_PACKAGE_DETAIL stage=RELEASE_SIZE outcome=HOLD'|'DUO_A03_SIGNED_PACKAGE_DETAIL stage=COMPLETE outcome=HOLD') printf '%s\n' "$detail" ;;
+              *) printf 'DUO_A03_SIGNED_PACKAGE_DETAIL stage=UNKNOWN outcome=HOLD\n' ;;
+            esac
+            exit 1
+          fi
+          printf 'DUO_A03_SIGNED_PACKAGE phase=SIGNATURE outcome=PASS exact_signer=YES\n'
+          if ! row=$(timeout 10s env -i PATH=/usr/bin:/bin HOME="$t" LC_ALL=C python3 -I -B signed_package.py reference 2> ref.err); then
+            printf 'DUO_A03_SIGNED_PACKAGE phase=SIGNED_REF outcome=HOLD\n'; exit 1
+          fi
+          read -r hash size extra <<< "$row"
+          [[ "$hash" =~ ^[0-9a-f]{64}$ && "$size" =~ ^[1-9][0-9]{0,6}$ && -z "$extra" ]]
+          test "$size" -le 4194304
+          printf 'DUO_A03_SIGNED_PACKAGE phase=SIGNED_REF outcome=PASS freshness=MAX24H\n'
+          printf 'DUO_A03_SIGNED_PACKAGE_DETAIL phase=COMPLETE outcome=SIGNATURE_ONLY index=NOT_TESTED package=NOT_TESTED auth=NOT_TESTED\n'
