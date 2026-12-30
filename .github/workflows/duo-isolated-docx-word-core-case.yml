@@ -1,0 +1,93 @@
+name: Duo isolated DOCX Word core embedding case
+on:
+  push:
+    branches: [codex/duo-provision-273-ci]
+    paths: [.github/workflows/duo-isolated-docx-word-core-case.yml]
+permissions: {}
+concurrency:
+  group: duo-isolated-docx-word-core-case
+  cancel-in-progress: false
+jobs:
+  docx-word-core:
+    if: >-
+      github.repository == 'jinzhx2026/duo-cloud-ci' && github.event.repository.private == false &&
+      github.ref == 'refs/heads/codex/duo-provision-273-ci' && github.run_attempt == '1' &&
+      github.event.created == false && github.event.deleted == false && github.event.forced == false &&
+      github.event.before == 'c8704dae4d5f787fffe64bc012c52b4382796aeb' && github.event.head_commit.message == 'Run isolated DOCX Word core embedding case test'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Test complete isolated WordPackage core using valid synthetic archive alias
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          unset GH_TOKEN GITHUB_TOKEN || :
+          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+          t=$(mktemp -d)
+          stage=FETCH
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_DOCX_WORD_CASE stage=%s result=FAIL\n" "$stage"; fi; rm -rf -- "$t"; exit "$rc"' EXIT
+          cd "$t"
+          test "$(uname -m)" = x86_64
+          git init -q source
+          timeout 100s git -C source -c credential.helper= fetch -q --no-tags --depth=1 https://github.com/jinzhx2026/duo-reader.git 8011905cc79b51ffd793dcbffdabcd9c748cc6c3 >fetch.log 2>&1
+          timeout 100s git -C source -c credential.helper= fetch -q --no-tags --depth=1 https://github.com/jinzhx2026/duo-reader.git cced1c9c4f49d03d02eed122964544a70c40f998 >base.log 2>&1
+          mkdir audited
+          stage=PIN
+          timeout 25s python3 -I -B - >pin.log 2>&1 <<'PY'
+          from pathlib import Path
+          import hashlib,subprocess
+          commit='8011905cc79b51ffd793dcbffdabcd9c748cc6c3'
+          base='cced1c9c4f49d03d02eed122964544a70c40f998'
+          def get(ref,p,h):
+              q=ref+':'+p
+              cmd=['git','--no-replace-objects','-C','source']
+              assert subprocess.check_output(cmd+['rev-parse',q]).decode().strip()==h
+              b=subprocess.check_output(cmd+['show',q])
+              assert hashlib.sha1(b'blob '+str(len(b)).encode()+b'\0'+b).hexdigest()==h
+              return b
+          prefix='ci/docx-embedding-word-core-draft/'
+          for file,h in {'prepare.py':'02a11f684a7661bc781b7236ea738dcff697e285','WordEmbeddingCoreFixtures.swift':'771271a79e2acfdf63f1c54a73789cedb5bcc101'}.items():
+              (Path('audited')/file).write_bytes(get(commit,prefix+file,h))
+          pins={'DuoReader/ImportedBook.swift':'e757f01a711ec3d12bb3e1ad4411a9ee1a22af7d','ci/docx-embedding-path-case-draft/recipe.json':'4a7e82c471f9b02b02ffb3bf277bcee506382caa','ci/docx-sdk273/Harbor.b64':'4b557d92ac51e9cbb0da77b9a5b22d72c97171e2','ci/docx-unique-sentence-review-draft/fixture_review.py':'d2001ba26e991d10d5b8454d6c74da4d32a1eb99'}
+          for ref in [base,commit]:
+              for p,h in pins.items(): get(ref,p,h)
+          PY
+          timeout 35s python3 -I -B audited/prepare.py source fixtures >prepare.log 2>&1
+          test "$(cat prepare.log)" = "DOCX WORD EMBEDDING SOURCE AND SYNTHETIC ZIP VERIFIED"
+          printf 'DUO_DOCX_WORD_CASE stage=PIN result=PASS original_bytes_and_alias_parts_verified=1 source_pins=6\n'
+          stage=IMAGE
+          image=docker.io/library/swift@sha256:dea1cda968f50709f8a40d68efc84248c2402a12ec03bf2b0ca76cbafc939a39
+          timeout 160s docker pull -q "$image" >image.log 2>&1
+          stage=ISOLATED
+          timeout 230s docker run --rm -i --pull=never --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges --user "$(id -u):$(id -g)" \
+            --tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777,size=512m \
+            --mount "type=bind,src=$PWD/fixtures,dst=/fixtures,readonly" --workdir /fixtures \
+            -e HOME=/tmp -e CLANG_MODULE_CACHE_PATH=/tmp/module-cache "$image" /bin/bash -se <<'SWIFT'
+          set -euo pipefail
+          stage=VERSION
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_DOCX_WORD_CASE stage=%s result=FAIL\n" "$stage"; fi; exit "$rc"' EXIT
+          test "$(uname -m)" = x86_64
+          swiftc --version > /tmp/toolchain
+          grep -Eq 'Swift version 6\.4\.3([[:space:]]|$)' /tmp/toolchain
+          grep -Eq '^Target: x86_64-.*linux' /tmp/toolchain
+          printf 'DUO_DOCX_WORD_CASE stage=VERSION swift=6.4.3 platform=linux-x86_64 result=PASS\n'
+          stage=ZLIB
+          test -r /usr/include/zlib.h
+          printf 'DUO_DOCX_WORD_CASE stage=ZLIB result=PASS\n'
+          stage=COMPILE_STOCK
+          timeout 90s swiftc -swift-version 5 -I . -module-cache-path /tmp/module-cache stock.swift -o /tmp/stock-check > /tmp/compile-stock.log 2>&1
+          printf 'DUO_DOCX_WORD_CASE stage=COMPILE_STOCK result=PASS\n'
+          stage=COMPILE_CANDIDATE
+          timeout 90s swiftc -swift-version 5 -I . -D CANDIDATE -module-cache-path /tmp/module-cache candidate.swift -o /tmp/candidate-check > /tmp/compile-candidate.log 2>&1
+          printf 'DUO_DOCX_WORD_CASE stage=COMPILE_CANDIDATE result=PASS\n'
+          stage=STOCK
+          timeout 25s /tmp/stock-check original.docx alias.docx expected.json > /tmp/stock.log 2>&1
+          test "$(cat /tmp/stock.log)" = "DOCX WORD EMBEDDING STOCK ALIAS ACCEPTED; EXACT ROWS UNCHANGED"
+          printf 'DUO_DOCX_WORD_CASE stage=STOCK result=PASS\n'
+          stage=CANDIDATE
+          timeout 25s /tmp/candidate-check original.docx alias.docx expected.json > /tmp/candidate.log 2>&1
+          test "$(cat /tmp/candidate.log)" = "DOCX WORD EMBEDDING CANDIDATE STRICT ALIAS REJECTED; EXACT ROWS UNCHANGED"
+          printf 'DUO_DOCX_WORD_CASE stage=CANDIDATE result=PASS scope=ISOLATED_WORD_CORE_VALID_SYNTHETIC_ALIAS_ONLY\n'
+          SWIFT
