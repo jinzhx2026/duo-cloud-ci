@@ -1,0 +1,67 @@
+name: Duo isolated A03 synthetic age authentication
+on:
+  push:
+    branches: [codex/duo-provision-273-ci]
+    paths: [.github/workflows/duo-isolated-a03-synthetic-age-auth.yml]
+permissions: {}
+concurrency:
+  group: duo-isolated-a03-synthetic-age-auth
+  cancel-in-progress: false
+jobs:
+  a03-auth:
+    if: >-
+      github.repository == 'jinzhx2026/duo-cloud-ci' && github.event.repository.private == false &&
+      github.ref == 'refs/heads/codex/duo-provision-273-ci' && github.run_attempt == '1' &&
+      github.event.created == false && github.event.deleted == false && github.event.forced == false &&
+      github.event.before == '671c0c0b44d8b1b7ae902b3c26f4881ad0d043ac' && github.event.head_commit.message == 'Execute pinned A03 synthetic age authentication only'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 9
+    steps:
+      - name: Verify signed Ubuntu package and run ephemeral synthetic A03 auth only
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          unset GH_TOKEN GITHUB_TOKEN || :
+          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+          t=$(mktemp -d /tmp/a03-auth-src.XXXXXX)
+          pkg=$(mktemp -d /tmp/a03-auth-pkg.XXXXXX)
+          trap 'rm -rf -- "$t" "$pkg"' EXIT
+          cd "$t"
+          src='234fc21790acc74126201cc057556dcf5460d36d'
+          path='ci/a03-synthetic-age-auth-draft'
+          plain='ci/a03-private-receipt-eligibility-draft'
+          outer='ci/a03-private-outer-eligibility-draft'
+          git init -q source
+          timeout 90s git -C source -c credential.helper= fetch -q --no-tags --depth=1 https://github.com/jinzhx2026/duo-reader.git "$src" > fetch.log 2>&1
+          test "$(git -C source rev-parse "$src^{commit}")" = "$src"
+          test "$(git -C source rev-parse "$src^{tree}")" = 08bccf3c7f059959d99cc9b6ddd91d2234bc497b
+          test "$(git -C source rev-parse "$src:$plain/a03_plaintext.py")" = d363e325556c37a5f8c88ee31570a12486c7a676
+          test "$(git -C source rev-parse "$src:$outer/a03_outer.py")" = 0556164ce0b70c64646e2f43609cfb40a4804921
+          test "$(git -C source rev-parse "$src:$path/prepare_age.sh")" = 1c16d37b65e6cad11a0940278923ea4c74e1e79b
+          test "$(git -C source rev-parse "$src:$path/synthetic_auth.py")" = 6d81ec06aef0c2dd2df9e8bb39fa5c78400721a9
+          test "$(git -C source rev-parse "$src:$path/README.md")" = 207109ed7e4737447d59d1c2e0949e17d5b859af
+          git -C source show "$src:$plain/a03_plaintext.py" > a03_plaintext.py
+          git -C source show "$src:$outer/a03_outer.py" > a03_outer.py
+          git -C source show "$src:$path/prepare_age.sh" > prepare_age.sh
+          git -C source show "$src:$path/synthetic_auth.py" > synthetic_auth.py
+          test "$(git -C source hash-object "$t/a03_plaintext.py")" = d363e325556c37a5f8c88ee31570a12486c7a676
+          test "$(git -C source hash-object "$t/a03_outer.py")" = 0556164ce0b70c64646e2f43609cfb40a4804921
+          test "$(git -C source hash-object "$t/prepare_age.sh")" = 1c16d37b65e6cad11a0940278923ea4c74e1e79b
+          test "$(git -C source hash-object "$t/synthetic_auth.py")" = 6d81ec06aef0c2dd2df9e8bb39fa5c78400721a9
+          bash -n prepare_age.sh
+          printf 'DUO_A03_AGE phase=PIN outcome=PASS files=5\n'
+          if ! out=$(timeout 300s env -i PATH=/usr/bin:/bin HOME="$t" TMPDIR="$t" LC_ALL=C bash prepare_age.sh "$pkg" 2> prep.err); then
+            printf 'DUO_A03_AGE phase=PACKAGE outcome=HOLD\n'; exit 1
+          fi
+          test "$out" = 'A03_AGE_PACKAGE_PIN_OK ubuntu=noble-security arch=amd64 package=1.1.1-1ubuntu0.24.04.3'
+          printf '%s\n' "$out"
+          ver=$(python3 --version)
+          [[ "$ver" =~ ^Python\ 3\.[0-9]+\.[0-9]+$ ]]
+          printf 'DUO_A03_AGE phase=VERSION version=%s\n' "${ver#Python }"
+          if ! out=$(timeout 115s env -i PATH=/usr/bin:/bin HOME="$t" TMPDIR="$t" LC_ALL=C python3 -I -B -c 'exec(open("a03_plaintext.py").read()); exec(open("a03_outer.py").read()); exec(open("synthetic_auth.py").read())' "$pkg/prefix" 2> run.err); then
+            printf 'DUO_A03_AGE phase=FIXTURE outcome=FAIL\n'; exit 1
+          fi
+          test "$out" = 'A03_SYNTHETIC_AGE_AUTH_ONLY_OK positive=1 negative=4 media=NOT_TESTED receiver=NOT_TESTED'
+          printf '%s\n' "$out"
+          printf 'DUO_A03_AGE phase=FIXTURE outcome=PASS scope=EPHEMERAL_SYNTHETIC_AUTH_ONLY\n'
