@@ -1,0 +1,114 @@
+name: Duo isolated D04 local first admission
+on:
+  push:
+    branches: [codex/duo-provision-273-ci]
+    paths: [.github/workflows/duo-isolated-local-first-admission.yml]
+permissions: {}
+concurrency:
+  group: duo-isolated-local-first-admission
+  cancel-in-progress: false
+jobs:
+  local-first-admission:
+    if: >-
+      github.repository == 'jinzhx2026/duo-cloud-ci' && github.event.repository.private == false &&
+      github.ref == 'refs/heads/codex/duo-provision-273-ci' && github.run_attempt == '1' &&
+      github.event.created == false && github.event.deleted == false && github.event.forced == false &&
+      github.event.before == 'eb1c7bd177c61890e66b33337f5591fea1b4607f' && github.event.head_commit.message == 'Run isolated D04 local first admission receipt'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Test exact immutable proposed first admission manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          unset GH_TOKEN GITHUB_TOKEN || :
+          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+          t=$(mktemp -d)
+          stage=FETCH
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_LOCAL_FIRST_ADMISSION stage=%s result=FAIL\n" "$stage"; fi; rm -rf -- "$t"; exit "$rc"' EXIT
+          cd "$t"
+          test "$(uname -m)" = x86_64
+          git init -q source
+          timeout 100s git -C source -c credential.helper= fetch -q --no-tags --depth=1 https://github.com/jinzhx2026/duo-reader.git 83b55b1bbeda9c8a2a360f6356ca0b4cc6c0d25b d607e78bf9a662d054187e43451618423eb5607f >fetch.log 2>&1
+          mkdir scripts
+          stage=PIN
+          timeout 25s python3 -I -B - >pin.log 2>&1 <<'PY'
+          from pathlib import Path
+          import hashlib,subprocess
+          commit='83b55b1bbeda9c8a2a360f6356ca0b4cc6c0d25b'
+          def git(*a):
+              return subprocess.check_output(['git','--no-replace-objects','-C','source',*a])
+          def blob(b):
+              return hashlib.sha1(b'blob '+str(len(b)).encode()+b'\0'+b).hexdigest()
+          assert git('rev-parse',commit+'^{commit}').decode().strip()==commit
+          assert git('rev-parse',commit+'^{tree}').decode().strip()=='11fcaecb3ab26236832b2b2eaaeee17ee74e70da'
+          p='ci/d04-local-first-admission-draft/'
+          pins={'recipe.json':'8c854b947ab8c341309da3a0a318f39e1aa275e0','LocalFirstAdmissionChecks.swift':'85f29a7b8635fad42c9194b563f3f67581c62145','prepare.py':'ae6f597628a5592fd85cee816871e72b7bbf44a7','README.md':'09cc0b718ab6d45d5945517ca98616e6c87a76fc'}
+          for q,h in pins.items():
+              spec=commit+':'+p+q
+              assert git('rev-parse',spec).decode().strip()==h
+              assert git('cat-file','-t',h).strip()==b'blob'
+              b=git('show',spec)
+              assert blob(b)==h
+              if q!='README.md': (Path('scripts')/q).write_bytes(b)
+          PY
+          printf 'DUO_LOCAL_FIRST_ADMISSION stage=PIN result=PASS fixture_inputs=4\n'
+          stage=PREPARE
+          timeout 60s python3 -I -B scripts/prepare.py "$PWD/source" "$PWD/fixtures" >prepare.log 2>&1
+          test "$(cat prepare.log)" = 'D04 LOCAL FIRST ADMISSION SOURCE VERIFIED'
+          printf 'DUO_LOCAL_FIRST_ADMISSION stage=PREPARE result=PASS compile_units=8 source_samples=4\n'
+          stage=IMAGE
+          image=docker.io/library/swift@sha256:dea1cda968f50709f8a40d68efc84248c2402a12ec03bf2b0ca76cbafc939a39
+          timeout 160s docker pull -q "$image" >image.log 2>&1
+          stage=ISOLATED
+          timeout 175s docker run --rm -i --pull=never --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges --user "$(id -u):$(id -g)" \
+            --tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777,size=512m \
+            --mount "type=bind,src=$PWD/fixtures,dst=/fixtures,readonly" --workdir /fixtures \
+            -e HOME=/tmp -e CLANG_MODULE_CACHE_PATH=/tmp/module-cache "$image" /bin/bash -se <<'SWIFT'
+          set -euo pipefail
+          stage=VERSION
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_LOCAL_FIRST_ADMISSION stage=%s result=FAIL\n" "$stage"; fi; exit "$rc"' EXIT
+          test "$(uname -m)" = x86_64
+          swiftc --version > /tmp/toolchain
+          grep -Eq 'Swift version 6\.4\.3([[:space:]]|$)' /tmp/toolchain
+          grep -Eq '^Target: x86_64-.*linux' /tmp/toolchain
+          printf 'DUO_LOCAL_FIRST_ADMISSION stage=VERSION swift=6.4.3 platform=linux-x86_64 result=PASS\n'
+          stage=SHA_BEFORE
+          sha256sum -c sha256sums >/tmp/sha-before.log 2>&1
+          printf 'DUO_LOCAL_FIRST_ADMISSION stage=SHA_BEFORE result=PASS samples=4\n'
+          stage=COMPILE
+          rc=0
+          timeout 110s swiftc -swift-version 5 -parse-as-library -module-cache-path /tmp/module-cache StrictCopiedSourceRead.swift PendingFixtureStore.swift LocalHTMLPreview.swift LocalDelimitedPreview.swift LocalJSONPreview.swift CollectionModel.swift IsolatedNoReplaceFile.swift LocalFirstAdmissionChecks.swift -o /tmp/fixed-fixture >/tmp/compile.log 2>&1 || rc=$?
+          if [ "$rc" -ne 0 ]; then
+            LC_ALL=C awk 'match($0,/(StrictCopiedSourceRead|PendingFixtureStore|LocalHTMLPreview|LocalDelimitedPreview|LocalJSONPreview|CollectionModel|IsolatedNoReplaceFile|LocalFirstAdmissionChecks)\.swift:[0-9]+(:[0-9]+)?: error:/) {
+              start=RSTART; width=RLENGTH
+              loc=substr($0,start,width);sub(/: error:$/,"",loc)
+              msg=substr($0,start+width);category="OTHER"
+              if (msg ~ /value of optional type.*must be unwrapped/) category="OPTIONAL_UNWRAP"
+              else if (msg ~ /cannot convert|conflicting arguments/) category="TYPE"
+              else if (msg ~ /cannot find.*in scope|has no member/) category="MISSING_SYMBOL"
+              else if (msg ~ /ambiguous use/) category="AMBIGUOUS"
+              else if (msg ~ /can throw|not marked with.*try|throwing function/) category="THROWS"
+              else if (msg ~ /actor-isolated|actor isolation|main actor/) category="ACTOR"
+              key=loc " " category
+              if (!(key in seen) && printed<12) {seen[key]=1;printed++;printf "DUO_LOCAL_FIRST_ADMISSION location=%s category=%s\n",loc,category}
+            }
+            END {if (printed==0) print "DUO_LOCAL_FIRST_ADMISSION location=NONE category=UNCLASSIFIED"}' /tmp/compile.log
+            printf 'DUO_LOCAL_FIRST_ADMISSION compiler_exit=%s\n' "$rc"; exit "$rc"
+          fi
+          printf 'DUO_LOCAL_FIRST_ADMISSION stage=COMPILE result=PASS\n'
+          stage=FIXTURE
+          rc=0
+          timeout 25s /tmp/fixed-fixture /fixtures > /tmp/output.log 2>&1 || rc=$?
+          if [ "$rc" -ne 0 ]; then
+            printf 'DUO_LOCAL_FIRST_ADMISSION fixture_exit=%s\n' "$rc"
+            exit "$rc"
+          fi
+          test "$(cat /tmp/output.log)" = "D04 LOCAL FIRST ADMISSION PROPOSED MANIFEST SYNTHETIC OK 12"
+          printf 'DUO_LOCAL_FIRST_ADMISSION stage=FIXTURE result=PASS cases=12 scope=ACTUAL_SYNTHETIC_IMMUTABLE_PROPOSED_FIRST_ADMISSION_ONLY\n'
+          stage=SHA_AFTER
+          sha256sum -c sha256sums >/tmp/sha-after.log 2>&1
+          printf 'DUO_LOCAL_FIRST_ADMISSION stage=SHA_AFTER result=PASS samples=4\n'
+          SWIFT
