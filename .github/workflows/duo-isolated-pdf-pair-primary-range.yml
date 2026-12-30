@@ -1,0 +1,105 @@
+name: Duo isolated PDF primary range admission
+on:
+  push:
+    branches: [codex/duo-provision-273-ci]
+    paths: [.github/workflows/duo-isolated-pdf-pair-primary-range.yml]
+permissions: {}
+concurrency:
+  group: duo-isolated-pdf-pair-primary-range
+  cancel-in-progress: false
+jobs:
+  pdf-primary-range:
+    if: >-
+      github.repository == 'jinzhx2026/duo-cloud-ci' && github.event.repository.private == false &&
+      github.ref == 'refs/heads/codex/duo-provision-273-ci' && github.run_attempt == '1' &&
+      github.event.created == false && github.event.deleted == false && github.event.forced == false &&
+      github.event.before == '28e9f2ea3b7ba0b4be6875dc44a27bd9d5cf92cd' && github.event.head_commit.message == 'Run isolated PDF pair primary range'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Verify exact PDF range parity and compile pure fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          unset GH_TOKEN GITHUB_TOKEN || :
+          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+          t=$(mktemp -d)
+          stage=FETCH
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_PDF_PRIMARY_RANGE stage=%s result=FAIL\n" "$stage"; fi; rm -rf -- "$t"; exit "$rc"' EXIT
+          cd "$t"
+          test "$(uname -m)" = x86_64
+          git init -q source
+          timeout 100s git -C source -c credential.helper= fetch -q --no-tags --depth=1 https://github.com/jinzhx2026/duo-reader.git ab2135a5d034e8dec890581cc8e7d0940632cd1c >fetch.log 2>&1
+          mkdir fixtures
+          stage=PIN
+          timeout 25s python3 -I -B - >pin.log 2>&1 <<'PY'
+          from pathlib import Path
+          import hashlib,subprocess,json
+          commit='ab2135a5d034e8dec890581cc8e7d0940632cd1c'
+          def git(*a):
+              return subprocess.check_output(['git','--no-replace-objects','-C','source',*a],timeout=10)
+          def blob(b):
+              return hashlib.sha1(b'blob '+str(len(b)).encode()+b'\0'+b).hexdigest()
+          assert git('rev-parse',commit+'^{commit}').decode().strip()==commit
+          def get(p,h):
+              assert git('ls-tree',commit,'--',p).startswith(b'100644 blob '+h.encode()+b'\t')
+              b=git('show',commit+':'+p)
+              assert blob(b)==h
+              return b
+          base='ci/pdf-pair-primary-range-draft/'
+          m=json.loads(get(base+'recipe.json','4f921f72b29956547fb29321eee48d0833c596fb'))
+          get(base+'README.md','97375363cf29b7371ea8e9b79b5ec32ed1120852')
+          assert m['scope']=='Dormant pure admission parity only; no file/process/native, no formal App or old flow changes; unexecuted'
+          assert m['input']=={'path':'ci/pdf-pair-single-file-publication-draft/IsolatedPDFPairEnvelope.swift','sha':'01aed15abe0ce9b603333de85fa9de6bebcc4273'}
+          assert m['pins']==[{"path":"ci/e01-imported-record-authority-draft/ImportedRecordAuthority.swift","sha":"09219c1dc7b3d4aca0a8ea861be0c3bf886da2e3"},{"path":"DuoReader/ReadingRecord.swift","sha":"fd912b6e91bb853492c786a1d42407eb2593cd69"},{"path":"ci/e01-record-json-admission-draft/StrictReadingRecordJSON.swift","sha":"823f079f91d48458a276ccab197221f6b0c016b8"},{"path":"ci/pdf-anchor-lexical-admission-draft/recipe.json","sha":"ae5ebce765fce7ca0a000a26a3c5b1a498d9196e","generated_sha":"229c15a29f4279166b3c94d713381af28ce75b0f"},{"path":"ci/pdf-pair-single-file-publication-draft/IsolatedPDFPairEnvelopeFixtures.swift","sha":"2f81a0f2eaed819df8b44847284f7d83f5957513"}] and len(m['pins'])==5
+          inputs={p['path']:get(p['path'],p['sha']) for p in m['pins']}
+          def change(raw,s,input_hash,output_hash):
+              assert blob(raw)==input_hash and len(s)==1
+              a,z=s[0]['before'].encode(),s[0]['after'].encode()
+              assert a and z and raw.count(a)==1
+              revised=raw.replace(a,z,1)
+              assert blob(revised)==output_hash and revised.count(z)==1 and revised.replace(z,a,1)==raw
+              return revised
+          strict='ci/e01-record-json-admission-draft/StrictReadingRecordJSON.swift'
+          h=json.loads(inputs['ci/pdf-anchor-lexical-admission-draft/recipe.json'])['helper']
+          assert h['path']==strict and h['input_sha']=='823f079f91d48458a276ccab197221f6b0c016b8' and h['output_sha']=='229c15a29f4279166b3c94d713381af28ce75b0f'
+          revised=change(inputs[strict],h['edits'],h['input_sha'],h['output_sha'])
+          p=m['input']
+          assert m['output_sha']=='6248b5ae28ae8920ba2e0cfa03efe3e6b87d0550'
+          envelope=change(get(p['path'],p['sha']),m['edits'],p['sha'],m['output_sha'])
+          assert m['fixture']=={'path':'PDFPairPrimaryRangeFixtures.swift','sha':'7d542622d220f1a4a01fb86ae962e14bce57a066','marker':'PDF_PAIR_PRIMARY_RANGE_ADMISSION_ONLY_OK','accepted':2,'rejected':11,'execution':'not run'}
+          units={'ReadingRecord.swift':inputs['DuoReader/ReadingRecord.swift'],
+                 'ReadingWindow.swift':get('DuoReader/ReadingWindow.swift','df8464470469fd4fa812c326450d657ce5c6f25c'),
+                 'ReaderLayout.swift':get('DuoReader/ReaderLayout.swift','4672ad29ff316274d0978520928bb2db875239a4'),
+                 'StrictReadingRecordJSON.swift':revised,'IsolatedPDFPairEnvelope.swift':envelope,
+                 'PDFPairPrimaryRangeFixtures.swift':get(base+m['fixture']['path'],m['fixture']['sha'])}
+          assert len(units)==6
+          for q,data in units.items(): (Path('fixtures')/q).write_bytes(data)
+          PY
+          printf 'DUO_PDF_PRIMARY_RANGE stage=PIN result=PASS context_pins=5 compile_units=6 helper_edit=1 envelope_edit=1\n'
+          stage=IMAGE
+          image=docker.io/library/swift@sha256:dea1cda968f50709f8a40d68efc84248c2402a12ec03bf2b0ca76cbafc939a39
+          timeout 160s docker pull -q "$image" >image.log 2>&1
+          stage=ISOLATED
+          timeout 260s docker run --rm -i --pull=never --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges --user "$(id -u):$(id -g)" \
+            --tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777,size=512m \
+            --mount "type=bind,src=$PWD/fixtures,dst=/fixtures,readonly" --workdir /fixtures \
+            -e HOME=/tmp -e CLANG_MODULE_CACHE_PATH=/tmp/module-cache "$image" /bin/bash -se <<'SWIFT'
+          set -euo pipefail
+          stage=VERSION
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_PDF_PRIMARY_RANGE stage=%s result=FAIL\n" "$stage"; fi; exit "$rc"' EXIT
+          test "$(uname -m)" = x86_64
+          swiftc --version > /tmp/toolchain
+          grep -Eq 'Swift version 6\.4\.3([[:space:]]|$)' /tmp/toolchain
+          grep -Eq '^Target: x86_64-.*linux' /tmp/toolchain
+          printf 'DUO_PDF_PRIMARY_RANGE stage=VERSION swift=6.4.3 platform=linux-x86_64 result=PASS\n'
+          stage=COMPILE
+          timeout 110s swiftc -swift-version 5 -parse-as-library -module-cache-path /tmp/module-cache ReadingRecord.swift ReadingWindow.swift ReaderLayout.swift StrictReadingRecordJSON.swift IsolatedPDFPairEnvelope.swift PDFPairPrimaryRangeFixtures.swift -o /tmp/fixed-fixture > /tmp/compile.log 2>&1
+          printf 'DUO_PDF_PRIMARY_RANGE stage=COMPILE result=PASS\n'
+          stage=FIXTURE
+          timeout 30s /tmp/fixed-fixture > /tmp/output.log 2>&1
+          test "$(cat /tmp/output.log)" = 'PDF_PAIR_PRIMARY_RANGE_ADMISSION_ONLY_OK'
+          printf 'DUO_PDF_PRIMARY_RANGE stage=FIXTURE result=PASS accepted=2 rejected=11 scope=PURE_PRIMARY_RANGE_ADMISSION_ONLY\n'
+          SWIFT
