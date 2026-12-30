@@ -1,0 +1,52 @@
+name: Duo isolated A03 plaintext eligibility
+on:
+  push:
+    branches: [codex/duo-provision-273-ci]
+    paths: [.github/workflows/duo-isolated-a03-plaintext-eligibility.yml]
+permissions: {}
+concurrency:
+  group: duo-isolated-a03-plaintext-eligibility
+  cancel-in-progress: false
+jobs:
+  a03-plaintext:
+    if: >-
+      github.repository == 'jinzhx2026/duo-cloud-ci' && github.event.repository.private == false &&
+      github.ref == 'refs/heads/codex/duo-provision-273-ci' && github.run_attempt == '1' &&
+      github.event.created == false && github.event.deleted == false && github.event.forced == false &&
+      github.event.before == '4b667eb3058941253930f17820dede41d289e51e' && github.event.head_commit.message == 'Execute pinned A03 plaintext eligibility synthetic controls only'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - name: Run pinned A03 plaintext synthetic TAR controls only
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          unset GH_TOKEN GITHUB_TOKEN || :
+          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+          t=$(mktemp -d)
+          trap 'rm -rf -- "$t"' EXIT
+          cd "$t"
+          src='c1dbec7b0c950234c476ef35cd2b29fcbf19f7c6'
+          path='ci/a03-private-receipt-eligibility-draft'
+          git init -q source
+          timeout 90s git -C source -c credential.helper= fetch -q --no-tags --depth=1 https://github.com/jinzhx2026/duo-reader.git "$src" > fetch.log 2>&1
+          test "$(git -C source rev-parse "$src^{commit}")" = "$src"
+          test "$(git -C source rev-parse "$src^{tree}")" = dd688e525c69ed882a79c97031533c2bdb06ba1a
+          test "$(git -C source rev-parse "$src:$path/a03_plaintext.py")" = d363e325556c37a5f8c88ee31570a12486c7a676
+          test "$(git -C source rev-parse "$src:$path/test_a03_plaintext.py")" = 81bb4b1c391e72af2be229e299bd6e32a2730d8d
+          test "$(git -C source rev-parse "$src:$path/README.md")" = fead2a26a89657b5a48c5bfc0f984d144da04d7a
+          git -C source show "$src:$path/a03_plaintext.py" > a03_plaintext.py
+          git -C source show "$src:$path/test_a03_plaintext.py" > test_a03_plaintext.py
+          test "$(git -C source hash-object "$t/a03_plaintext.py")" = d363e325556c37a5f8c88ee31570a12486c7a676
+          test "$(git -C source hash-object "$t/test_a03_plaintext.py")" = 81bb4b1c391e72af2be229e299bd6e32a2730d8d
+          printf 'DUO_A03_PLAINTEXT phase=PIN outcome=PASS files=3\n'
+          ver=$(python3 --version)
+          [[ "$ver" =~ ^Python\ 3\.[0-9]+\.[0-9]+$ ]]
+          printf 'DUO_A03_PLAINTEXT phase=VERSION version=%s\n' "${ver#Python }"
+          if ! out=$(timeout 25s env -i PATH=/usr/bin:/bin HOME="$t" LC_ALL=C python3 -I -B -c 'exec(open("a03_plaintext.py").read()); exec(open("test_a03_plaintext.py").read())' 2> run.err); then
+            printf 'DUO_A03_PLAINTEXT phase=FIXTURE outcome=FAIL\n'; exit 1
+          fi
+          test "$out" = 'A03_PLAINTEXT_ELIGIBILITY_ONLY_OK positive=2 negative=28 media=NOT_TESTED auth=NOT_TESTED'
+          printf '%s\n' "$out"
+          printf 'DUO_A03_PLAINTEXT phase=FIXTURE outcome=PASS scope=SYNTHETIC_TAR_ONLY\n'
