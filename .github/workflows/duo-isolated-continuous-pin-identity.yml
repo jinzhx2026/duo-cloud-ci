@@ -1,0 +1,123 @@
+name: Duo isolated continuous pin exact identity
+on:
+  push:
+    branches: [codex/duo-provision-273-ci]
+    paths: [.github/workflows/duo-isolated-continuous-pin-identity.yml]
+permissions: {}
+concurrency:
+  group: duo-isolated-continuous-pin-identity
+  cancel-in-progress: false
+jobs:
+  pin-identity:
+    if: >-
+      github.repository == 'jinzhx2026/duo-cloud-ci' && github.event.repository.private == false &&
+      github.ref == 'refs/heads/codex/duo-provision-273-ci' && github.run_attempt == '1' &&
+      github.event.created == false && github.event.deleted == false && github.event.forced == false &&
+      github.event.before == 'b347415a2f0c857c7aa5213682bc7ef3f9dc2890' && github.event.head_commit.message == 'Run isolated continuous pin exact identity witness'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Test exact stock witness and candidate pin identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          unset GH_TOKEN GITHUB_TOKEN || :
+          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+          t=$(mktemp -d)
+          stage=FETCH
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_CONTINUOUS_PIN_IDENTITY stage=%s result=FAIL\n" "$stage"; fi; rm -rf -- "$t"; exit "$rc"' EXIT
+          cd "$t"
+          test "$(uname -m)" = x86_64
+          git init -q source
+          timeout 100s git -C source -c credential.helper= fetch -q --no-tags --depth=1 https://github.com/jinzhx2026/duo-reader.git a7f0a59dfce45da3473a05a8dc10b2149ab3aa2c >fetch.log 2>&1
+          mkdir fixtures
+          stage=PIN
+          timeout 25s python3 -I -B - >pin.log 2>&1 <<'PY'
+          from pathlib import Path
+          import hashlib,json,subprocess
+          commit='a7f0a59dfce45da3473a05a8dc10b2149ab3aa2c'
+          def git(*a):
+              return subprocess.check_output(['git','-C','source',*a])
+          def blob(b):
+              return hashlib.sha1(b'blob '+str(len(b)).encode()+b'\0'+b).hexdigest()
+          assert git('rev-parse',commit+'^{commit}').decode().strip()==commit
+          def get(p,h):
+              q=commit+':'+p
+              assert git('rev-parse',q).decode().strip()==h
+              assert git('cat-file','-t',h).strip()==b'blob'
+              b=git('show',q)
+              assert blob(b)==h
+              return b
+          def change(b,s):
+              assert blob(b)==s['input_sha']
+              start=b
+              for e in s['edits']:
+                  a,z=e['before'].encode(),e['after'].encode()
+                  assert a and z and b.count(a)==1
+                  b=b.replace(a,z,1)
+              assert blob(b)==s['output_sha']
+              reverse=b
+              for e in reversed(s['edits']):
+                  a,z=e['before'].encode(),e['after'].encode()
+                  assert reverse.count(z)==1
+                  reverse=reverse.replace(z,a,1)
+              assert reverse==start
+              return b
+          p='ci/continuous-pin-exact-identity-draft/'
+          pins={"DuoReader/ReadingRecord.swift":"fd912b6e91bb853492c786a1d42407eb2593cd69","ci/owned-reader-note-typed-draft/recipe.json":"ec698d56f6ab064eff8a4d0a4081955183247297","DuoReader/ReaderLayout.swift":"4672ad29ff316274d0978520928bb2db875239a4","DuoReader/ReadingWindow.swift":"df8464470469fd4fa812c326450d657ce5c6f25c","ci/continuous-pin-exact-identity-draft/recipe.json":"9f9fdfbd3dbb2d34cee5b6e8b0d06d6cc3489d70","ci/continuous-pin-exact-identity-draft/ContinuousPinIdentityFixtures.swift":"7356898feafca8a7ebd2799ea54a43e5e90accca","ci/continuous-pin-exact-identity-draft/README.md":"efb01e45a13d75c12a03aad559a95f4471c2ada9"}
+          raw={q:get(q,h) for q,h in pins.items()}
+          prior=json.loads(raw['ci/owned-reader-note-typed-draft/recipe.json'])
+          recipe=json.loads(raw[p+'recipe.json'])
+          assert recipe['selected']['priorOutput']=='de6001158fc53a3df21c48c02a679da86b7518d9'
+          assert recipe['sourcePins']=={q:pins[q] for q in recipe['sourcePins']}
+          file=[x for x in prior['files'] if x['path']=='DuoReader/ReadingRecord.swift']
+          assert len(file)==1
+          stock=change(raw['DuoReader/ReadingRecord.swift'],file[0])
+          assert blob(stock)=='de6001158fc53a3df21c48c02a679da86b7518d9'
+          assert len(recipe['edits'])==3
+          candidate=change(stock,{'input_sha':'de6001158fc53a3df21c48c02a679da86b7518d9','output_sha':'707173de2c39dd9df70e7d1055b4b2f383c003ab','edits':recipe['edits']})
+          for filename,data in [('StockReadingRecord.swift',stock),('CandidateReadingRecord.swift',candidate),('ReaderLayout.swift',raw['DuoReader/ReaderLayout.swift']),('ReadingWindow.swift',raw['DuoReader/ReadingWindow.swift']),('ContinuousPinIdentityFixtures.swift',raw[p+'ContinuousPinIdentityFixtures.swift'])]:
+              (Path('fixtures')/filename).write_bytes(data)
+          PY
+          printf 'DUO_CONTINUOUS_PIN_IDENTITY stage=PIN result=PASS compile_units_per_variant=4 pinned_inputs=7 prior=de600115 candidate=707173de\n'
+          stage=IMAGE
+          image=docker.io/library/swift@sha256:dea1cda968f50709f8a40d68efc84248c2402a12ec03bf2b0ca76cbafc939a39
+          timeout 160s docker pull -q "$image" >image.log 2>&1
+          stage=ISOLATED
+          timeout 175s docker run --rm -i --pull=never --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges --user "$(id -u):$(id -g)" \
+            --tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777,size=512m \
+            --mount "type=bind,src=$PWD/fixtures,dst=/fixtures,readonly" --workdir /fixtures \
+            -e HOME=/tmp -e CLANG_MODULE_CACHE_PATH=/tmp/module-cache "$image" /bin/bash -se <<'SWIFT'
+          set -euo pipefail
+          stage=VERSION
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_CONTINUOUS_PIN_IDENTITY stage=%s result=FAIL\n" "$stage"; fi; exit "$rc"' EXIT
+          test "$(uname -m)" = x86_64
+          swiftc --version > /tmp/toolchain
+          grep -Eq 'Swift version 6\.4\.3([[:space:]]|$)' /tmp/toolchain
+          grep -Eq '^Target: x86_64-.*linux' /tmp/toolchain
+          printf 'DUO_CONTINUOUS_PIN_IDENTITY stage=VERSION swift=6.4.3 platform=linux-x86_64 result=PASS\n'
+          stage=COMPILE
+          timeout 55s swiftc -swift-version 5 -parse-as-library -module-cache-path /tmp/module-cache -D PIN_STOCK_WITNESS StockReadingRecord.swift ReaderLayout.swift ReadingWindow.swift ContinuousPinIdentityFixtures.swift -o /tmp/stock-fixture > /tmp/compile-stock.log 2>&1
+          printf 'DUO_CONTINUOUS_PIN_IDENTITY stage=COMPILE_STOCK result=PASS\n'
+          stage=COMPILE_CANDIDATE
+          timeout 55s swiftc -swift-version 5 -parse-as-library -module-cache-path /tmp/module-cache CandidateReadingRecord.swift ReaderLayout.swift ReadingWindow.swift ContinuousPinIdentityFixtures.swift -o /tmp/candidate-fixture > /tmp/compile-candidate.log 2>&1
+          printf 'DUO_CONTINUOUS_PIN_IDENTITY stage=COMPILE_CANDIDATE result=PASS\n'
+          for variant in stock candidate; do
+            stage=FIXTURE_$variant
+            rc=0
+            timeout 25s /tmp/$variant-fixture > /tmp/output.log 2>&1 || rc=$?
+            if [ "$rc" -ne 0 ]; then
+              grep -Eo '[A-Za-z0-9_]+\.swift:[0-9]+' /tmp/output.log | sort -u | head -8 || :
+              printf 'DUO_CONTINUOUS_PIN_IDENTITY variant=%s fixture_exit=%s\n' "$variant" "$rc"
+              exit "$rc"
+            fi
+            if [ "$variant" = stock ]; then
+              test "$(cat /tmp/output.log)" = "DUO_CONTINUOUS_PIN_STOCK_CANONICAL_COLLAPSE_WITNESS_OK"
+            else
+              test "$(cat /tmp/output.log)" = "DUO_CONTINUOUS_PIN_EXACT_IDENTITY_SOURCE_FIXTURE_OK"
+            fi
+            printf 'DUO_CONTINUOUS_PIN_IDENTITY stage=FIXTURE variant=%s result=PASS scope=ACTUAL_STANDALONE_SWIFT_TYPED_PIN_SOURCE_ONLY\n' "$variant"
+          done
+          SWIFT
