@@ -1,0 +1,127 @@
+name: Duo isolated explicit OPF identity mode
+on:
+  push:
+    branches: [codex/duo-provision-273-ci]
+    paths: [.github/workflows/duo-isolated-epub-explicit-identity.yml]
+permissions: {}
+concurrency:
+  group: duo-isolated-epub-explicit-identity
+  cancel-in-progress: false
+jobs:
+  epub-xml:
+    if: >-
+      github.repository == 'jinzhx2026/duo-cloud-ci' && github.event.repository.private == false &&
+      github.ref == 'refs/heads/codex/duo-provision-273-ci' && github.run_attempt == '1' &&
+      github.event.created == false && github.event.deleted == false && github.event.forced == false &&
+      github.event.before == 'f71aa19c18dc9a717083a49a330fdd184ce70646' && github.event.head_commit.message == 'Run isolated explicit OPF identity mode'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Compare legacy default and explicit OPF identity mode
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          unset GH_TOKEN GITHUB_TOKEN || :
+          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+          t=$(mktemp -d)
+          stage=FETCH
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_OPF_EXPLICIT stage=%s result=FAIL\n" "$stage"; fi; rm -rf -- "$t"; exit "$rc"' EXIT
+          cd "$t"
+          test "$(uname -m)" = x86_64
+          git init -q source
+          timeout 100s git -C source -c credential.helper= fetch -q --no-tags --depth=1 https://github.com/jinzhx2026/duo-reader.git a95ddcad8b678e866c0816384cb7bdbe985635ae >fetch.log 2>&1
+          mkdir fixtures
+          stage=PIN
+          timeout 25s python3 -I -B - >pin.log 2>&1 <<'PY'
+          from pathlib import Path
+          import hashlib,json,subprocess
+          commit='a95ddcad8b678e866c0816384cb7bdbe985635ae'
+          def git(*args):
+              return subprocess.check_output(['git','--no-replace-objects','-C','source',*args])
+          def blob(b):
+              return hashlib.sha1(b'blob '+str(len(b)).encode()+b'\0'+b).hexdigest()
+          assert git('rev-parse',commit+'^{commit}').decode().strip()==commit
+          def get(p,h):
+              q=commit+':'+p
+              assert git('rev-parse',q).decode().strip()==h
+              b=git('show',q)
+              assert blob(b)==h
+              return b
+          root='ci/epub-opf-explicit-identity-mode-draft/'
+          prior='ci/epub-opf-duplicate-manifest-draft/'
+          source='DuoReader/ImportedBook.swift'
+          raw=get(source,'e757f01a711ec3d12bb3e1ad4411a9ee1a22af7d')
+          first=json.loads(get(prior+'recipe.json','86c76dfa60c10f613d34aacdd92cbc72dfa65caa'))
+          second=json.loads(get(root+'recipe.json','6426509ad4ce2c86391ab35d0e3bdfdde0160948'))
+          assert first['base']=='dc103a55e93130cdd26815cec3c267a551e0ae94'
+          assert second['base_commit']=='2a1e76e67c8271536437e94138b91dcba777318a'
+          pins={source:'e757f01a711ec3d12bb3e1ad4411a9ee1a22af7d',prior+'recipe.json':'86c76dfa60c10f613d34aacdd92cbc72dfa65caa',prior+'OPFDuplicateManifestFixtures.swift':'0099400c9fc5957a800bff15421c167378c66a4f'}
+          assert second['source_pins']==pins
+          for p,h in pins.items(): get(p,h)
+          assert first['path']==second['path']==source
+          assert first['input_sha']==blob(raw) and first['output_sha']==second['input_sha']=='a1c92d4b075dc7b58221dcfe29f1dc013ccdeeba'
+          assert second['output_sha']=='4575c9db73212d0e1803123df1840e5ecf9b95f5'
+          anchor=first['class_start'].encode(); end=first['class_end'].encode()
+          assert anchor==b'private final class BookXML: NSObject, XMLParserDelegate {\n' and end==b'// DOCX subset: bounded, non-spanned classic ZIP.'
+          def scope(b):
+              assert b.count(anchor)==b.count(end)==1 and b.index(anchor)<b.index(end)
+              return b[b.index(anchor):b.index(end)]
+          def change(full,r):
+              assert blob(full)==r['input_sha'] and len(r['edits'])==3
+              old=scope(full)
+              b=old
+              for e in r['edits']:
+                  a,z=e['before'].encode(),e['after'].encode()
+                  assert a and z and b.count(a)==1
+                  b=b.replace(a,z,1)
+              post=full.replace(old,b,1)
+              assert blob(post)==r['output_sha']
+              inverse=b
+              for e in reversed(r['edits']):
+                  a,z=e['before'].encode(),e['after'].encode()
+                  assert inverse.count(z)==1
+                  inverse=inverse.replace(z,a,1)
+              assert inverse==old and post.replace(b,old,1)==full
+              return post
+          post=change(change(raw,first),second)
+          fixture=root+'OPFExplicitIdentityModeFixtures.swift'
+          assert second['fixture']=={'path':fixture,'sha':'7645baab75dde4ed909bd338c08e4afc9bf23235','expectedMarker':'DUO_OPF_EXPLICIT_IDENTITY_MODE_SOURCE_FIXTURE_OK'}
+          checks=get(fixture,'7645baab75dde4ed909bd338c08e4afc9bf23235')
+          prefix=b'import Foundation\nimport FoundationXML\nenum ImportedBook { enum Failure: Error { case invalid } }\n'
+          def named(b,n):
+              return scope(b).replace(anchor,anchor.replace(b'BookXML',n),1)
+          (Path('fixtures')/'main.swift').write_bytes(prefix+named(raw,b'StockBookXML')+named(post,b'CandidateBookXML')+checks)
+          PY
+          printf 'DUO_OPF_EXPLICIT stage=PIN result=PASS compile_units=1 pinned_inputs=5 reconstructed_edits=6\n'
+          stage=IMAGE
+          image=docker.io/library/swift@sha256:dea1cda968f50709f8a40d68efc84248c2402a12ec03bf2b0ca76cbafc939a39
+          timeout 160s docker pull -q "$image" >image.log 2>&1
+          stage=ISOLATED
+          timeout 175s docker run --rm -i --pull=never --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges --user "$(id -u):$(id -g)" \
+            --tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777,size=512m \
+            --mount "type=bind,src=$PWD/fixtures,dst=/fixtures,readonly" --workdir /fixtures \
+            -e HOME=/tmp -e CLANG_MODULE_CACHE_PATH=/tmp/module-cache "$image" /bin/bash -se <<'SWIFT'
+          set -euo pipefail
+          stage=VERSION
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_OPF_EXPLICIT stage=%s result=FAIL\n" "$stage"; fi; exit "$rc"' EXIT
+          test "$(uname -m)" = x86_64
+          swiftc --version > /tmp/toolchain
+          grep -Eq 'Swift version 6\.4\.3([[:space:]]|$)' /tmp/toolchain
+          grep -Eq '^Target: x86_64-.*linux' /tmp/toolchain
+          printf 'DUO_OPF_EXPLICIT stage=VERSION swift=6.4.3 platform=linux-x86_64 result=PASS\n'
+          stage=COMPILE
+          timeout 110s swiftc -swift-version 5 -parse-as-library -module-cache-path /tmp/module-cache main.swift -o /tmp/fixed-fixture > /tmp/compile.log 2>&1
+          printf 'DUO_OPF_EXPLICIT stage=COMPILE result=PASS\n'
+          stage=FIXTURE
+          rc=0
+          timeout 25s /tmp/fixed-fixture > /tmp/output.log 2>&1 || rc=$?
+          if [ "$rc" -ne 0 ]; then
+            grep -Eo 'main\.swift:[0-9]+' /tmp/output.log | sort -u | head -8 || :
+            printf 'DUO_OPF_EXPLICIT fixture_exit=%s\n' "$rc"
+            exit "$rc"
+          fi
+          test "$(cat /tmp/output.log)" = DUO_OPF_EXPLICIT_IDENTITY_MODE_SOURCE_FIXTURE_OK
+          printf 'DUO_OPF_EXPLICIT stage=FIXTURE result=PASS scope=EXPLICIT_UNBOUND_OPF_IDENTITY_MODE_ONLY\n'
+          SWIFT
