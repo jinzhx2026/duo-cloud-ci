@@ -1,0 +1,83 @@
+name: Duo isolated existing note editor exact intent
+on:
+  push:
+    branches: [codex/duo-provision-273-ci]
+    paths: ['.github/workflows/duo-isolated-existing-note-editor-exact-intent.yml']
+permissions: {}
+jobs:
+  fixture:
+    if: github.repository == 'jinzhx2026/duo-cloud-ci' && github.event_name == 'push' && github.ref == 'refs/heads/codex/duo-provision-273-ci' && !github.event.forced && github.event.before == '8913f45d300f7b242e3e4aeaec08b955dce5a28a' && github.event.head_commit.message == 'Duo isolated existing note editor exact intent fixture'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 9
+    steps:
+      - name: Exact existing note editor intent fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0
+          work=$(mktemp -d)
+          trap 'rm -rf -- "$work"' EXIT
+          git -C "$work" init -q
+          git -C "$work" -c protocol.file.allow=never fetch -q --depth=1 --no-tags https://github.com/jinzhx2026/duo-reader.git f8302b672048855b3a4a7a28ca82446f4ef0f1d4
+          mkdir "$work/fixtures"
+          python3 -I -B - "$work" <<'PY'
+          import sys, subprocess, pathlib, hashlib
+          root=pathlib.Path(sys.argv[1])
+          commit='f8302b672048855b3a4a7a28ca82446f4ef0f1d4'
+          tree='9941c7f29651f31d5931eea3a74cff903bb48fd2'
+          pins={"DuoReader/ReadingNote.swift":"fda1448452e203b3c16af12a23a6a03a5f157586","DuoReader/ReaderScreen.swift":"407216f2160bffe7c68f966f095d2d1c977b1992","DuoReader/StarAtlas.swift":"80bc6bc0434229547419dde5eba4ec48cd277a3d","DuoReader/PersonalShelf.swift":"ad378abbd5e015fba5a144a9e52a29a7a9bcb516","DuoReader/ReadingRecord.swift":"fd912b6e91bb853492c786a1d42407eb2593cd69","DuoReader/KnowledgeMap.swift":"5b6ac368dc28c10bb3920a035b4a8bccd64c520d","DuoReader/CollectionStore.swift":"523db497f38d35e92b6376ee8553f51204928efb","DuoReader/CollectionPassages.swift":"18d0699a9d19f9b68dda86db44da8f3f61a3d088","DuoReader/ReadingWindow.swift":"df8464470469fd4fa812c326450d657ce5c6f25c","DuoReader/ReaderLayout.swift":"4672ad29ff316274d0978520928bb2db875239a4","DuoReader/LibraryTexts.swift":"a23da62f5e8fdc6b1e89899b8347fa7d6cf6dcd4","ci/e02-canvas-atlas-return-review-draft/BUNDLED_NOTE_UNCHANGED_SAVE_REVIEW.md":"5a420dd2f4ba52a83a70e9d24ede9c68847ff02a","ci/e02-canvas-atlas-return-review-draft/BUNDLED_NOTE_UNCHANGED_SAVE.review.json":"612238474e49ee61c32e6566a93ed3be2e85567c","ci/e01-verified-atlas-note-editor-lifetime-draft/README.md":"8d750d64ffd7eea56de7fcd50bf1cac1cbce9ba2","ci/e02-bundled-note-cross-entry-authority-draft/BundledLibrarySourceAdmission.swift":"040b8d87c991cdabc29e9c1724eab22e8361b8fc","ci/e02-existing-note-editor-exact-intent-draft/ExistingNoteEditorIntent.swift":"8732728ef3569d3c1fce355e6fb4c847fdc70d68","ci/e02-existing-note-editor-exact-intent-draft/ExistingNoteEditorIntentChecks.swift":"0f4bbe239f0110c9643d20b3fa68c508dfe69a0b","ci/e02-existing-note-editor-exact-intent-draft/recipe.json":"c9349ea69374afae43a7c918973a347266155c2f","ci/e02-existing-note-editor-exact-intent-draft/README.md":"0f78940f542ee2c617ee318b0bc03a45ab19b825"}
+          selection=["DuoReader/ReadingWindow.swift","DuoReader/ReaderLayout.swift","DuoReader/ReadingRecord.swift","DuoReader/LibraryTexts.swift","ci/e02-existing-note-editor-exact-intent-draft/ExistingNoteEditorIntent.swift","ci/e02-existing-note-editor-exact-intent-draft/ExistingNoteEditorIntentChecks.swift"]
+          def git(*args):
+              return subprocess.check_output(['git','-C',str(root),*args], stderr=subprocess.DEVNULL)
+          def blob(raw):
+              return hashlib.sha1(b'blob '+str(len(raw)).encode()+b'\0'+raw).hexdigest()
+          assert git('rev-parse','FETCH_HEAD').strip()==commit.encode()
+          assert git('rev-parse',commit+'^{tree}').strip()==tree.encode()
+          seen={}
+          for entry in git('ls-tree','-r','-z',commit).split(b'\0'):
+              if not entry: continue
+              info,name=entry.split(b'\t',1)
+              mode,typ,sha=info.split()
+              seen[name.decode()]=(mode,typ,sha.decode())
+          assert len(pins)==19
+          for name,sha in pins.items():
+              assert seen[name][1:]==(b'blob',sha) and seen[name][0] in (b'100644',b'100755')
+              raw=git('show',commit+':'+name)
+              assert blob(raw)==sha
+              if name in selection:
+                  assert len(raw) <= 1048576
+                  (root/'fixtures'/pathlib.Path(name).name).write_bytes(raw)
+          assert len(selection)==6 and len({pathlib.Path(k).name for k in selection})==6
+          print('PIN_OK total=19 selected=6')
+          PY
+          docker pull docker.io/library/swift@sha256:dea1cda968f50709f8a40d68efc84248c2402a12ec03bf2b0ca76cbafc939a39 >/dev/null
+          timeout 180s docker run --rm --network=none --read-only --cap-drop=ALL --security-opt=no-new-privileges --user "$(id -u):$(id -g)" --tmpfs /tmp:rw,nosuid,nodev,exec,size=512m --mount "type=bind,source=$work/fixtures,target=/fixtures,readonly" --workdir /fixtures docker.io/library/swift@sha256:dea1cda968f50709f8a40d68efc84248c2402a12ec03bf2b0ca76cbafc939a39 /bin/bash -ceu '
+            umask 077
+            export HOME=/tmp TMPDIR=/tmp
+            swiftc --version >/tmp/version
+            grep -q "Swift version 6.4.3" /tmp/version
+            echo SWIFT_VERSION_OK
+            if timeout 110s swiftc -swift-version 5 -parse-as-library -module-cache-path /tmp/module-cache ReadingWindow.swift ReaderLayout.swift ReadingRecord.swift LibraryTexts.swift ExistingNoteEditorIntent.swift ExistingNoteEditorIntentChecks.swift -o /tmp/fixture >/tmp/compile.out 2>/tmp/compile.err; then
+              echo COMPILE_OK
+            else
+              rc=$?
+              echo "COMPILE_FAIL rc=$rc"
+              grep -E "^(ReadingWindow|ReaderLayout|ReadingRecord|LibraryTexts|ExistingNoteEditorIntent|ExistingNoteEditorIntentChecks)\\.swift:[0-9]+:[0-9]+: error:" /tmp/compile.err | cut -d: -f1-3 | sort -u | head -n 16 || true
+              exit "$rc"
+            fi
+            ulimit -c 0
+            set +e
+            timeout 25s /tmp/fixture >/tmp/fixture.out 2>/tmp/fixture.err
+            rc=$?
+            set -e
+            if [ "$rc" != 0 ]; then
+              grep -Ex "E02_EXISTING_NOTE_EDITOR_FAILURE code=(stock|unchanged|personal|explicit|context|note|range|admission|bundled)" /tmp/fixture.out | head -n 1 || true
+              echo "FIXTURE_FAIL rc=$rc"
+              exit "$rc"
+            fi
+            printf "%s\\n" E02_EXISTING_NOTE_EDITOR_EXACT_INTENT_OK >/tmp/expected
+            cmp -s /tmp/expected /tmp/fixture.out
+            test ! -s /tmp/fixture.err
+            cat /tmp/expected
+          '
