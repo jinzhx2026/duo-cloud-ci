@@ -1,0 +1,104 @@
+name: Duo isolated D04 Swift pending descriptor store
+on:
+  push:
+    branches: [codex/duo-provision-273-ci]
+    paths: [.github/workflows/duo-isolated-d04-swift-pending-store.yml]
+permissions: {}
+concurrency:
+  group: duo-isolated-d04-swift-pending-store
+  cancel-in-progress: false
+jobs:
+  pending-store:
+    if: >-
+      github.repository == 'jinzhx2026/duo-cloud-ci' && github.event.repository.private == false &&
+      github.ref == 'refs/heads/codex/duo-provision-273-ci' && github.run_attempt == '1' &&
+      github.event.created == false && github.event.deleted == false && github.event.forced == false &&
+      github.event.before == '5755316b118291091438103674184da4a1e5bd35' && github.event.head_commit.message == 'Run isolated D04 Swift pending descriptor store'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Test exact synthetic Swift pending descriptor store
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          unset GH_TOKEN GITHUB_TOKEN || :
+          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+          t=$(mktemp -d)
+          stage=FETCH
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_PENDING_SWIFT stage=%s result=FAIL\n" "$stage"; fi; rm -rf -- "$t"; exit "$rc"' EXIT
+          cd "$t"
+          test "$(uname -m)" = x86_64
+          git init -q source
+          timeout 100s git -C source -c credential.helper= fetch -q --no-tags --depth=1 https://github.com/jinzhx2026/duo-reader.git 02e38761947853d3750f1637aa5b17a22dbe56fa >fetch.log 2>&1
+          mkdir fixtures
+          stage=PIN
+          timeout 25s python3 -I -B - >pin.log 2>&1 <<'PY'
+          from pathlib import Path
+          import hashlib,json,subprocess
+          commit='02e38761947853d3750f1637aa5b17a22dbe56fa'
+          def git(*a):
+              return subprocess.check_output(['git','-C','source',*a])
+          def blob(b):
+              return hashlib.sha1(b'blob '+str(len(b)).encode()+b'\0'+b).hexdigest()
+          assert git('rev-parse',commit+'^{commit}').decode().strip()==commit
+          def get(p,h):
+              q=commit+':'+p
+              assert git('rev-parse',q).decode().strip()==h
+              assert git('cat-file','-t',h).strip()==b'blob'
+              b=git('show',q)
+              assert blob(b)==h
+              return b
+          def change(b,s):
+              assert blob(b)==s['input_sha']
+              start=b
+              for e in s['edits']:
+                  a,z=e['before'].encode(),e['after'].encode()
+                  assert a and z and b.count(a)==1
+                  b=b.replace(a,z,1)
+              assert blob(b)==s['output_sha']
+              reverse=b
+              for e in reversed(s['edits']):
+                  a,z=e['before'].encode(),e['after'].encode()
+                  assert reverse.count(z)==1
+                  reverse=reverse.replace(z,a,1)
+              assert reverse==start
+              return b
+          p='ci/d04-strict-admission-rejection-draft/'
+          pins={'README.md':'013f77b9596d85a38b7ba0af713c70cdfae7242f','FILES_PICKER_RECOVERY_INTEGRATION.review.md':'50d14ca64650599abd42218d075e73489e0b77a7','PendingFilesystemFixture.py':'0db694f285ac4cefdc15f39fd0abfa7eb8acb763','PENDING_FILESYSTEM.review.md':'cb94ceaeb6a497bf9dc7d9ca459065c282c1067b','SWIFT_PENDING_STORE.review.md':'a9e639326eee8bfa961953e4d31784c3aca38279'}
+          for q,h in pins.items(): get(p+q,h)
+          for q,h in {'PendingFixtureStore.swift':'953c8c590c119844386b3a09257f40c61e3d8d7a','PendingFixtureStoreChecks.swift':'1707c7ca922045c3147f3cd72dfe702e2a68cc6d'}.items():
+              (Path('fixtures')/q).write_bytes(get(p+q,h))
+          PY
+          printf 'DUO_PENDING_SWIFT stage=PIN result=PASS compile_units=2 pinned_inputs=7\n'
+          stage=IMAGE
+          image=docker.io/library/swift@sha256:dea1cda968f50709f8a40d68efc84248c2402a12ec03bf2b0ca76cbafc939a39
+          timeout 160s docker pull -q "$image" >image.log 2>&1
+          stage=ISOLATED
+          timeout 175s docker run --rm -i --pull=never --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges --user "$(id -u):$(id -g)" \
+            --tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777,size=512m \
+            --mount "type=bind,src=$PWD/fixtures,dst=/fixtures,readonly" --workdir /fixtures \
+            -e HOME=/tmp -e CLANG_MODULE_CACHE_PATH=/tmp/module-cache "$image" /bin/bash -se <<'SWIFT'
+          set -euo pipefail
+          stage=VERSION
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_PENDING_SWIFT stage=%s result=FAIL\n" "$stage"; fi; exit "$rc"' EXIT
+          test "$(uname -m)" = x86_64
+          swiftc --version > /tmp/toolchain
+          grep -Eq 'Swift version 6\.4\.3([[:space:]]|$)' /tmp/toolchain
+          grep -Eq '^Target: x86_64-.*linux' /tmp/toolchain
+          printf 'DUO_PENDING_SWIFT stage=VERSION swift=6.4.3 platform=linux-x86_64 result=PASS\n'
+          stage=COMPILE
+          timeout 110s swiftc -swift-version 5 -parse-as-library -module-cache-path /tmp/module-cache PendingFixtureStore.swift PendingFixtureStoreChecks.swift -o /tmp/fixed-fixture > /tmp/compile.log 2>&1
+          printf 'DUO_PENDING_SWIFT stage=COMPILE result=PASS\n'
+          stage=FIXTURE
+          rc=0
+          timeout 25s /tmp/fixed-fixture > /tmp/output.log 2>&1 || rc=$?
+          if [ "$rc" -ne 0 ]; then
+            grep -Eo '[A-Za-z0-9_]+\.swift:[0-9]+' /tmp/output.log | sort -u | head -8 || :
+            printf 'DUO_PENDING_SWIFT fixture_exit=%s\n' "$rc"
+            exit "$rc"
+          fi
+          test "$(cat /tmp/output.log)" = "D04 SWIFT SYNTHETIC PENDING STORE FIXTURE OK"
+          printf 'DUO_PENDING_SWIFT stage=FIXTURE result=PASS scope=ACTUAL_SYNTHETIC_PRIVATE_SWIFT_DESCRIPTOR_STORE_ONLY\n'
+          SWIFT
