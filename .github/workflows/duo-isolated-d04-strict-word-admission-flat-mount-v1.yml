@@ -1,0 +1,182 @@
+name: Duo isolated D04 copied Word flat mount v1
+on:
+  push:
+    branches: [codex/duo-provision-273-ci]
+    paths: [.github/workflows/duo-isolated-d04-strict-word-admission-flat-mount-v1.yml]
+permissions: {}
+concurrency:
+  group: duo-isolated-d04-strict-word-admission-flat-mount-v1
+  cancel-in-progress: false
+jobs:
+  strict-word-admission-flat-mount:
+    if: >-
+      github.repository == 'jinzhx2026/duo-cloud-ci' && github.event.repository.private == false &&
+      github.ref == 'refs/heads/codex/duo-provision-273-ci' && github.run_attempt == '1' &&
+      github.event.created == false && github.event.deleted == false && github.event.forced == false &&
+      github.event.before == '4cdea17cb4a74beaa92eeb936f5c9f3684cc896c' && github.event.head_commit.message == 'Run isolated D04 strict Word flat mount v1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Test exact strict copied Word with flat compiler mount
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          unset GH_TOKEN GITHUB_TOKEN || :
+          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+          t=$(mktemp -d)
+          stage=FETCH
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_D04_WORD_ADMISSION stage=%s result=FAIL\n" "$stage"; fi; rm -rf -- "$t"; exit "$rc"' EXIT
+          cd "$t"
+          test "$(uname -m)" = x86_64
+          git init -q source
+          timeout 100s git -C source -c credential.helper= fetch -q --no-tags --depth=1 https://github.com/jinzhx2026/duo-reader.git 7e4ec43310a8d082cc2c4fd9cb45a94ce2595cc4 c30c587b2da6c59f289ae9d937a1f55b44db6c1b cced1c9c4f49d03d02eed122964544a70c40f998 >fetch.log 2>&1
+          mkdir scripts
+          stage=PIN
+          timeout 25s python3 -I -B - >pin.log 2>&1 <<'PY'
+          from pathlib import Path
+          import hashlib,subprocess
+          commit='7e4ec43310a8d082cc2c4fd9cb45a94ce2595cc4'
+          def git(*a):
+              return subprocess.check_output(['git','--no-replace-objects','-C','source',*a])
+          def blob(b):
+              return hashlib.sha1(b'blob '+str(len(b)).encode()+b'\0'+b).hexdigest()
+          assert git('rev-parse',commit+'^{commit}').decode().strip()==commit
+          assert git('rev-parse',commit+'^{tree}').decode().strip()=='36014b52d2dbdc61563bbe8e5e2f3ba2a19619dc'
+          p='ci/d04-strict-word-admission-draft/'
+          pins={'prepare.py':'83e7b3ad120ab23357ec29b19865e203f8084ed9','StrictCopiedWordAdmissionChecks.swift':'3e4a3854ff3f8619dc574d466935eeb0095c00db','README.md':'4e3540d7ff2ca5464f98bc40f0d7b9f50de07d1c'}
+          for q,h in pins.items():
+              spec=commit+':'+p+q
+              assert git('rev-parse',spec).decode().strip()==h
+              assert git('cat-file','-t',h).strip()==b'blob'
+              b=git('show',spec)
+              assert blob(b)==h
+              if q!='README.md': (Path('scripts')/q).write_bytes(b)
+          PY
+          printf 'DUO_D04_WORD_ADMISSION stage=PIN result=PASS fixture_inputs=3\n'
+          stage=PREPARE
+          timeout 130s python3 -I -B scripts/prepare.py "$PWD/source" "$PWD/prepared" >prepare.log 2>&1
+          test "$(cat prepare.log)" = 'D04 STRICT COPIED WORD SOURCE VERIFIED'
+          printf 'DUO_D04_WORD_ADMISSION stage=PREPARE result=PASS compile_units=3\n'
+          stage=FLAT
+          timeout 20s python3 -I -B - >flat.log 2>&1 <<'PY'
+          from pathlib import Path
+          import hashlib,stat
+          prepared=Path('prepared')
+          fixtures=Path('fixtures')
+          assert not fixtures.exists()
+          names={'WordCoreWithStageChecks.swift','StrictCopiedSourceRead.swift','PendingFixtureStore.swift','original.docx','alias.docx','expected.json','module.modulemap'}
+          swift={'WordCoreWithStageChecks.swift':'35f42691e3c03fd1ece3942d69bdc3f29b5e24e4','StrictCopiedSourceRead.swift':'4b7c1c51349b8e8020d0239fe79896d91d2b3807','PendingFixtureStore.swift':'953c8c590c119844386b3a09257f40c61e3d8d7a'}
+          def read(path):
+              s=path.lstat()
+              assert stat.S_ISREG(s.st_mode) and s.st_nlink==1 and 0<s.st_size<=8<<20
+              b=path.read_bytes()
+              assert len(b)==s.st_size
+              return b
+          def blob(b):
+              return hashlib.sha1(b'blob '+str(len(b)).encode()+b'\0'+b).hexdigest()
+          expected_map=b'module CZlib [system] { header "/usr/include/zlib.h" link "z" export * }\n'
+          maps=set(p.relative_to(prepared).as_posix() for p in prepared.rglob('module.modulemap'))
+          assert maps=={'module.modulemap','donor/module.modulemap'}
+          assert read(prepared/'module.modulemap')==expected_map and read(prepared/'donor/module.modulemap')==expected_map
+          fixtures.mkdir(mode=0o700)
+          for name in sorted(names):
+              b=read(prepared/name)
+              if name in swift: assert blob(b)==swift[name]
+              else: assert b==read(prepared/'donor'/name)
+              (fixtures/name).write_bytes(b)
+              assert read(fixtures/name)==b
+          assert {p.name for p in fixtures.iterdir()}==names
+          assert set(p.relative_to(fixtures).as_posix() for p in fixtures.rglob('module.modulemap'))=={'module.modulemap'}
+          assert hashlib.sha256(read(fixtures/'original.docx')).hexdigest()=='19298706a99364aadbf2e10d048d9b1e1f50d433162f6dd41b38b04c7b06d486'
+          PY
+          printf 'DUO_D04_WORD_ADMISSION stage=FLAT result=PASS prior_maps=2 mount_maps=1 compile_units=3 files=7\n'
+          stage=IMAGE
+          image=docker.io/library/swift@sha256:dea1cda968f50709f8a40d68efc84248c2402a12ec03bf2b0ca76cbafc939a39
+          timeout 160s docker pull -q "$image" >image.log 2>&1
+          stage=ISOLATED
+          timeout 175s docker run --rm -i --pull=never --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges --user "$(id -u):$(id -g)" \
+            --tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777,size=512m \
+            --mount "type=bind,src=$PWD/fixtures,dst=/fixtures,readonly" --workdir /fixtures \
+            -e HOME=/tmp -e CLANG_MODULE_CACHE_PATH=/tmp/module-cache "$image" /bin/bash -se <<'SWIFT'
+          set -euo pipefail
+          stage=VERSION
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_D04_WORD_ADMISSION stage=%s result=FAIL\n" "$stage"; fi; exit "$rc"' EXIT
+          test "$(uname -m)" = x86_64
+          swiftc --version > /tmp/toolchain
+          grep -Eq 'Swift version 6\.4\.3([[:space:]]|$)' /tmp/toolchain
+          grep -Eq '^Target: x86_64-.*linux' /tmp/toolchain
+          printf 'DUO_D04_WORD_ADMISSION stage=VERSION swift=6.4.3 platform=linux-x86_64 result=PASS\n'
+          stage=COMPILE
+          test -r /usr/include/zlib.h
+          compile_rc=0
+          timeout 110s swiftc -swift-version 5 -parse-as-library -module-cache-path /tmp/module-cache -I . WordCoreWithStageChecks.swift StrictCopiedSourceRead.swift PendingFixtureStore.swift -o /tmp/fixed-fixture > /tmp/compile.log 2>&1 || compile_rc=$?
+          if [ "$compile_rc" -ne 0 ]; then
+            LC_ALL=C awk '
+            /error:/ {
+              loc="GLOBAL"
+              if (match($0,/(WordCoreWithStageChecks|StrictCopiedSourceRead|PendingFixtureStore)\.swift:[0-9]+(:[0-9]+)?: error:/)) {
+                loc=substr($0,RSTART,RLENGTH); sub(/: error:$/,"",loc)
+              }
+              pos=index($0,"error:")
+              msg=substr($0,pos+6)
+              category="OTHER"
+              if (msg ~ /actor-isolated|actor isolation|main actor/) category="ACTOR"
+              else if (msg ~ /ambiguous use|ambiguous for/) category="AMBIGUOUS"
+              else if (msg ~ /module map|modulemap|umbrella header/) category="MODULE_MAP"
+              else if (msg ~ /no such module|could not build.*module|failed to build module|missing required module/) category="MODULE_IMPORT"
+              else if (msg ~ /cannot find.*in scope|has no member/) category="MISSING_SYMBOL"
+              else if (msg ~ /attribute cannot be used.*top-level|not allowed at the top level/) category="ENTRY"
+              else if (msg ~ /inaccessible due to|private protection level/) category="ACCESS"
+              else if (msg ~ /extra argument|missing argument|incorrect argument label/) category="ARGUMENT"
+              else if (msg ~ /cannot convert|conflicting arguments/) category="TYPE"
+              else if (msg ~ /can throw|not marked with.*try|throwing function/) category="THROWS"
+              else if (msg ~ /filename.*used twice|duplicate input|duplicate filename/) category="DRIVER_DUPLICATE_INPUT"
+              else if (msg ~ /unable to open input file|no such file|cannot open file|unexpected input file/) category="DRIVER_OPEN_INPUT"
+              else if (msg ~ /link command failed|undefined reference|unable to find library|cannot find -l/) category="LINK"
+              else if (msg ~ /emit-module command failed|compile command failed/) category="DRIVER_FRONTEND"
+              else if (msg ~ /unable to execute command|unable to invoke|executable.*not found/) category="DRIVER_EXEC"
+              else if (msg ~ /permission denied|operation not permitted|read-only file system/) category="HOST_IO"
+              else if (msg ~ /unknown argument|unsupported option|invalid argument/) category="DRIVER_OPTION"
+              if (loc=="GLOBAL" && !globalSeen) {
+                globalSeen=1
+                # Only fixed allowlisted lowercase words; all other tokens
+                # (including paths, quotes, code, flags and values) redacted.
+                vocabulary="a an and are as at be been before both but by can cannot command compile compiler compiling contains could definition did directory does duplicate emit empty end error executable exists expected explicit external failed failure file files find flag flags for found frontend from function has have illegal import in included includes incompatible input inputs invalid is it library libraries link linker linking location main map missing module modules multiple must name names no non not of only open option options or output outputs parse path private read requires reserved same search should source specified static supported swift target the this to too type unable undefined unexpected unknown unsupported used valid value version was were while with without write written identifier character characters twice once different executable modulemap process permission denied operation permitted argument arguments line number numbers syntax obj object objects symbol symbols reference references malformed available unavailable dependencies dependency language mode build building generated intermediate cannot declare declaration top level top-level attribute actor isolation declaration declarations package manifest visibility extension expected provided located found given using format cannot valid fatal illegal cannot"
+                split(vocabulary, allowed, / +/)
+                for (k in allowed) safe[allowed[k]]=1
+                n=split(msg, words, /[[:space:]]+/)
+                line=""; previous=""
+                for (i=1; i<=n && i<=80; i++) {
+                  token=words[i]
+                  if (token=="") continue
+                  sub(/[.,:]$/,"",token)
+                  nextToken=(token in safe ? token : "[redacted]")
+                  if (nextToken=="[redacted]" && previous==nextToken) continue
+                  needed=(line=="" ? nextToken : line " " nextToken)
+                  if (length(needed)>160) break
+                  line=needed; previous=nextToken
+                }
+                if (line=="") line="[redacted]"
+                printf "DUO_D04_WORD_DIAGNOSTIC global_vocab=%s\n",line
+              }
+              key=loc " " category
+              if (!(key in seen) && printed<12) { seen[key]=1; printed++; printf "DUO_D04_WORD_DIAGNOSTIC location=%s category=%s\n",loc,category }
+            }
+            END { if (printed==0) print "DUO_D04_WORD_DIAGNOSTIC location=NONE category=UNCLASSIFIED" }
+            ' /tmp/compile.log
+            printf 'DUO_D04_WORD_DIAGNOSTIC compiler_exit=%s\n' "$compile_rc"
+            exit "$compile_rc"
+          fi
+          printf 'DUO_D04_WORD_ADMISSION stage=COMPILE result=PASS\n'
+          stage=FIXTURE
+          rc=0
+          timeout 25s /tmp/fixed-fixture original.docx alias.docx expected.json > /tmp/output.log 2>&1 || rc=$?
+          if [ "$rc" -ne 0 ]; then
+            printf 'DUO_D04_WORD_ADMISSION fixture_exit=%s\n' "$rc"
+            exit "$rc"
+          fi
+          test "$(cat /tmp/output.log)" = "D04 STRICT COPIED WORD ADMISSION SYNTHETIC OK 6"
+          printf 'DUO_D04_WORD_ADMISSION stage=FIXTURE result=PASS cases=6 scope=ACTUAL_SYNTHETIC_COPY_PENDING_WORD_CORE_ONLY\n'
+          SWIFT
