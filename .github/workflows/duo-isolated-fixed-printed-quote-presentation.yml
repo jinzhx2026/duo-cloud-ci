@@ -1,0 +1,90 @@
+name: Duo isolated fixed printed quote presentation
+on:
+  push:
+    branches: [codex/duo-provision-273-ci]
+    paths: ['.github/workflows/duo-isolated-fixed-printed-quote-presentation.yml']
+permissions: {}
+jobs:
+  fixture:
+    if: github.repository == 'jinzhx2026/duo-cloud-ci' && github.event_name == 'push' && github.ref == 'refs/heads/codex/duo-provision-273-ci' && !github.event.forced && github.event.before == '9e97b2804e446e845ff2a785a2c797d4cc75edb2' && github.event.head_commit.message == 'Duo isolated fixed printed quote presentation fixture'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 9
+    steps:
+      - name: Exact fixed printed quote presentation fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0
+          work=$(mktemp -d)
+          trap 'rm -rf -- "$work"' EXIT
+          git -C "$work" init -q
+          git -C "$work" -c protocol.file.allow=never fetch -q --depth=1 --no-tags https://github.com/jinzhx2026/duo-reader.git d0226f90322ff2b9a5efbfc24f73c34f965d056b
+          mkdir "$work/fixtures"
+          python3 -I -B - "$work" <<'PY'
+          import sys, subprocess, pathlib, hashlib
+          root=pathlib.Path(sys.argv[1])
+          commit='d0226f90322ff2b9a5efbfc24f73c34f965d056b'
+          tree='b4b8aa7f7557e5afaed34dcdbdf5909ab9a78e15'
+          pins={"DuoReader/SpreadReader.swift":"744cebd38fe9bdef75637e9a1d498727c0052a25","DuoReader/ReaderScreen.swift":"407216f2160bffe7c68f966f095d2d1c977b1992","DuoReader/ContinuousReader.swift":"aa16a281c5832595776c5cbf9b1568ab05bed790","DuoReader/KnowledgeMap.swift":"5b6ac368dc28c10bb3920a035b4a8bccd64c520d","DuoReader/StarAtlas.swift":"80bc6bc0434229547419dde5eba4ec48cd277a3d","DuoReader/LibraryTexts.swift":"a23da62f5e8fdc6b1e89899b8347fa7d6cf6dcd4","DuoReader/ReadingRecord.swift":"fd912b6e91bb853492c786a1d42407eb2593cd69","DuoReader/ReaderLayout.swift":"4672ad29ff316274d0978520928bb2db875239a4","DuoReader/ReadingWindow.swift":"df8464470469fd4fa812c326450d657ce5c6f25c","ci/e02-bundled-root-read-projection-draft/BundledRootReadProjection.swift":"7317a5b72f376c03f80fae133075833a183265aa","ci/e02-bundled-root-read-projection-draft/BundledReadProjectionChecks.swift":"1be17b4bdcc37b6075010d6d498e64522b5be7ba","ci/e02-bundled-root-read-projection-draft/README.md":"a6611f284a46defb9d398e0f38799da3e6e70cba","ci/e02-printed-range-literal-draft/PrintedQuoteRange.swift.txt":"f1b85edf40c3a2a43e1b41d92f07c0c7de977a96","ci/e02-printed-range-literal-draft/PrintedQuoteRangeTests.swift":"1bc860414e5a8284cca0cea6717d4d35be72b3e8","ci/e02-printed-range-literal-draft/README.md":"d36ce9bc292f2638258166c1789f692d1b574267","ci/e02-existing-note-editor-exact-intent-draft/PRINTED_QUOTE_BOUNDARY.review.md":"a9c01deeaf661d8f3148e446eaa2e6752f2cba34","ci/e02-canvas-atlas-return-review-draft/PRESTYLE_NATIVE_WITNESS.review.md":"3405514a2ea9fef8760b71b7cdda8d22c7987485","ci/e02-fixed-printed-quote-presentation-draft/FixedPrintedQuotePresentation.swift":"b4ee41c6ee35240d5a7599e730baad59e3cbfe1c","ci/e02-fixed-printed-quote-presentation-draft/FixedPrintedQuotePresentationChecks.swift":"a68f4b10aa246e70bd3c917ad8f80128d7b9e840","ci/e02-fixed-printed-quote-presentation-draft/recipe.json":"7a67c0e48d882827faf88baa387a2a27f0dd1fd3","ci/e02-fixed-printed-quote-presentation-draft/README.md":"17524e09d6e33e36b20eccebec397dfdda0e5a3d"}
+          selection=["DuoReader/ReadingWindow.swift","DuoReader/ReaderLayout.swift","DuoReader/ReadingRecord.swift","DuoReader/LibraryTexts.swift","ci/e02-bundled-root-read-projection-draft/BundledRootReadProjection.swift","ci/e02-fixed-printed-quote-presentation-draft/FixedPrintedQuotePresentation.swift","ci/e02-fixed-printed-quote-presentation-draft/FixedPrintedQuotePresentationChecks.swift"]
+          def git(*args):
+              return subprocess.check_output(['git','-C',str(root),*args], stderr=subprocess.DEVNULL)
+          def blob(raw):
+              return hashlib.sha1(b'blob '+str(len(raw)).encode()+b'\0'+raw).hexdigest()
+          assert git('rev-parse','FETCH_HEAD').strip()==commit.encode()
+          assert git('rev-parse',commit+'^{tree}').strip()==tree.encode()
+          seen={}
+          for entry in git('ls-tree','-r','-z',commit).split(b'\0'):
+              if not entry: continue
+              info,name=entry.split(b'\t',1)
+              mode,typ,sha=info.split()
+              seen[name.decode()]=(mode,typ,sha.decode())
+          assert len(pins)==21
+          for name,sha in pins.items():
+              assert seen[name][1:]==(b'blob',sha) and seen[name][0] in (b'100644',b'100755')
+              raw=git('show',commit+':'+name)
+              assert blob(raw)==sha
+              if name in selection:
+                  assert len(raw) <= 1048576
+                  (root/'fixtures'/pathlib.Path(name).name).write_bytes(raw)
+          assert len(selection)==7 and len({pathlib.Path(k).name for k in selection})==7
+          helper=git('show',commit+':ci/e02-printed-range-literal-draft/PrintedQuoteRange.swift.txt')
+          prefix=b'import Foundation\n'
+          assert blob(helper)=='f1b85edf40c3a2a43e1b41d92f07c0c7de977a96'
+          joined=prefix+helper
+          assert blob(joined)=='55878b2f0995a7ab00ddff311faa2537702bda7a' and joined.startswith(prefix) and joined[len(prefix):]==helper
+          (root/'fixtures'/'PrintedQuoteRange.swift').write_bytes(joined)
+          assert len(list((root/'fixtures').iterdir()))==8
+          print('PIN_OK total=21 selected=8 prefix_inverse=1')
+          PY
+          docker pull docker.io/library/swift@sha256:dea1cda968f50709f8a40d68efc84248c2402a12ec03bf2b0ca76cbafc939a39 >/dev/null
+          timeout 180s docker run --rm --network=none --read-only --cap-drop=ALL --security-opt=no-new-privileges --user "$(id -u):$(id -g)" --tmpfs /tmp:rw,nosuid,nodev,exec,size=512m --mount "type=bind,source=$work/fixtures,target=/fixtures,readonly" --workdir /fixtures docker.io/library/swift@sha256:dea1cda968f50709f8a40d68efc84248c2402a12ec03bf2b0ca76cbafc939a39 /bin/bash -ceu '
+            umask 077
+            export HOME=/tmp TMPDIR=/tmp
+            swiftc --version >/tmp/version
+            grep -q "Swift version 6.4.3" /tmp/version
+            echo SWIFT_VERSION_OK
+            if timeout 110s swiftc -swift-version 5 -parse-as-library -module-cache-path /tmp/module-cache ReadingWindow.swift ReaderLayout.swift ReadingRecord.swift LibraryTexts.swift BundledRootReadProjection.swift PrintedQuoteRange.swift FixedPrintedQuotePresentation.swift FixedPrintedQuotePresentationChecks.swift -o /tmp/fixture >/tmp/compile.out 2>/tmp/compile.err; then
+              echo COMPILE_OK
+            else
+              rc=$?
+              echo "COMPILE_FAIL rc=$rc"
+              grep -E "^(ReadingWindow|ReaderLayout|ReadingRecord|LibraryTexts|BundledRootReadProjection|PrintedQuoteRange|FixedPrintedQuotePresentation|FixedPrintedQuotePresentationChecks)\\.swift:[0-9]+:[0-9]+: error:" /tmp/compile.err | cut -d: -f1-3 | sort -u | head -n 16 || true
+              exit "$rc"
+            fi
+            ulimit -c 0
+            set +e
+            timeout 25s /tmp/fixture >/tmp/fixture.out 2>/tmp/fixture.err
+            rc=$?
+            set -e
+            if [ "$rc" != 0 ]; then
+              grep -Ex "E02_FIXED_PRINTED_PRESENTATION_FAILURE code=(static|hit|owner|page|mapping|unicode)" /tmp/fixture.out | head -n 1 || true
+              echo "FIXTURE_FAIL rc=$rc"
+              exit "$rc"
+            fi
+            printf "%s\\n" E02_FIXED_PRINTED_QUOTE_PRESENTATION_OK >/tmp/expected
+            cmp -s /tmp/expected /tmp/fixture.out
+            test ! -s /tmp/fixture.err
+            cat /tmp/expected
+          '
