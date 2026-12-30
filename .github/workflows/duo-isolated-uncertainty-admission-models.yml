@@ -1,0 +1,213 @@
+name: Duo isolated uncertainty and admission models
+on:
+  push:
+    branches: [codex/duo-provision-273-ci]
+    paths: [.github/workflows/duo-isolated-uncertainty-admission-models.yml]
+permissions: {}
+concurrency:
+  group: duo-isolated-uncertainty-admission-models
+  cancel-in-progress: false
+jobs:
+  uncertainty-latch:
+    if: >-
+      github.repository == 'jinzhx2026/duo-cloud-ci' && github.event.repository.private == false &&
+      github.ref == 'refs/heads/codex/duo-provision-273-ci' && github.run_attempt == '1' &&
+      github.event.created == false && github.event.deleted == false && github.event.forced == false &&
+      github.event.before == 'aabe0e44cb63e9092449aa05d20cfe1d917d2946' && github.event.head_commit.message == 'Run isolated uncertainty and admission model checks'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Compile exact extracted instance-local uncertainty latch
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          unset GH_TOKEN GITHUB_TOKEN || :
+          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+          t=$(mktemp -d)
+          stage=FETCH
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_UNCERTAINTY stage=%s result=FAIL\n" "$stage"; fi; rm -rf -- "$t"; exit "$rc"' EXIT
+          cd "$t"
+          test "$(uname -m)" = x86_64
+          git init -q source
+          timeout 100s git -C source -c credential.helper= fetch -q --no-tags --depth=1 https://github.com/jinzhx2026/duo-reader.git 5f7e8cb09da620348753a2c2d63392e840e20317 >fetch.log 2>&1
+          mkdir fixtures
+          stage=PIN
+          timeout 25s python3 -I -B - >pin.log 2>&1 <<'PY'
+          from pathlib import Path
+          import hashlib,json,subprocess
+          commit='5f7e8cb09da620348753a2c2d63392e840e20317'
+          def git(*a):
+              return subprocess.check_output(['git','-C','source',*a])
+          def blob(b):
+              return hashlib.sha1(b'blob '+str(len(b)).encode()+b'\0'+b).hexdigest()
+          assert git('rev-parse',commit+'^{commit}').decode().strip()==commit
+          def get(p,h):
+              q=commit+':'+p
+              assert git('rev-parse',q).decode().strip()==h
+              assert git('cat-file','-t',h).strip()==b'blob'
+              b=git('show',q)
+              assert blob(b)==h
+              return b
+          def change(b,s):
+              assert blob(b)==s['input_sha']
+              start=b
+              for e in s['edits']:
+                  a,z=e['before'].encode(),e['after'].encode()
+                  assert a and z and b.count(a)==1
+                  b=b.replace(a,z,1)
+              assert blob(b)==s['output_sha']
+              reverse=b
+              for e in reversed(s['edits']):
+                  a,z=e['before'].encode(),e['after'].encode()
+                  assert reverse.count(z)==1
+                  reverse=reverse.replace(z,a,1)
+              assert reverse==start
+              return b
+          p='ci/e02-bundled-root-fixture-authority-draft/'
+          m=json.loads(get(p+'FIXTURE_UNCERTAINTY_LATCH.review.json','ef8bec0e238ff5b57069ef8939a6fe2b89a9a587'))
+          assert m['base_commit']=='3d9e2a48a46110e294c7692afd7849ad41c2f1e0'
+          assert m['source_pins']=={"ci/e02-bundled-root-fixture-authority-draft/BundledRecordFixtureAuthority.swift":"93ca24118d69691bdca86f910e73ade0df542c31","ci/e02-bundled-root-fixture-authority-draft/BundledRecordFixtureAuthorityChecks.swift":"1a467151c892994a8618a1401db1aec1d35d4c89","ci/e02-bundled-root-fixture-authority-draft/SOURCE_PINS.review.json":"7b1ae1fbec52090c7a05419db5dc895b89cbdc60"}
+          for q,h in m['source_pins'].items(): get(q,h)
+          edit=m['edit']
+          assert edit['path']==p+'BundledRecordFixtureAuthority.swift' and edit['input_sha']=='93ca24118d69691bdca86f910e73ade0df542c31' and edit['output_sha']=='54f59436b72e2b2c57c9d2d81e095cd4762ec610' and len(edit['edits'])==5
+          post=change(get(edit['path'],edit['input_sha']),edit)
+          start=b'private struct FixtureUncertaintyLatch {'
+          end=b'\n\n@MainActor\nfinal class BundledRecordFixtureAuthority'
+          assert post.count(start)==post.count(end)==1 and post.index(start)<post.index(end)
+          helper=post[post.index(start):post.index(end)]
+          assert blob(helper)=='cf31519f5a7a19a95feca0f50e5f9e08cb48a136'
+          f=p+'FixtureUncertaintyLatchChecks.swift'
+          assert m['fixture']=={'path':f,'sha':'d665a6ed24d896b56793650c56dfda74d8346ab8','expectedMarker':'E02_BUNDLED_FIXTURE_UNCERTAINTY_LATCH_ONLY_OK'}
+          (Path('fixtures')/'main.swift').write_bytes(get(f,'d665a6ed24d896b56793650c56dfda74d8346ab8')+b'\n'+helper+b'\n')
+          PY
+          printf 'DUO_UNCERTAINTY stage=PIN result=PASS compile_units=1 source_pins=3 reconstructed_edits=5\n'
+          stage=IMAGE
+          image=docker.io/library/swift@sha256:dea1cda968f50709f8a40d68efc84248c2402a12ec03bf2b0ca76cbafc939a39
+          timeout 160s docker pull -q "$image" >image.log 2>&1
+          stage=ISOLATED
+          timeout 175s docker run --rm -i --pull=never --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges --user "$(id -u):$(id -g)" \
+            --tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777,size=512m \
+            --mount "type=bind,src=$PWD/fixtures,dst=/fixtures,readonly" --workdir /fixtures \
+            -e HOME=/tmp -e CLANG_MODULE_CACHE_PATH=/tmp/module-cache "$image" /bin/bash -se <<'SWIFT'
+          set -euo pipefail
+          stage=VERSION
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_UNCERTAINTY stage=%s result=FAIL\n" "$stage"; fi; exit "$rc"' EXIT
+          test "$(uname -m)" = x86_64
+          swiftc --version > /tmp/toolchain
+          grep -Eq 'Swift version 6\.4\.3([[:space:]]|$)' /tmp/toolchain
+          grep -Eq '^Target: x86_64-.*linux' /tmp/toolchain
+          printf 'DUO_UNCERTAINTY stage=VERSION swift=6.4.3 platform=linux-x86_64 result=PASS\n'
+          stage=COMPILE
+          timeout 110s swiftc -swift-version 5 -parse-as-library -module-cache-path /tmp/module-cache main.swift -o /tmp/fixed-fixture > /tmp/compile.log 2>&1
+          printf 'DUO_UNCERTAINTY stage=COMPILE result=PASS\n'
+          stage=FIXTURE
+          rc=0
+          timeout 25s /tmp/fixed-fixture > /tmp/output.log 2>&1 || rc=$?
+          if [ "$rc" -ne 0 ]; then
+            grep -Eo '[A-Za-z0-9_]+\.swift:[0-9]+' /tmp/output.log | sort -u | head -8 || :
+            printf 'DUO_UNCERTAINTY fixture_exit=%s\n' "$rc"
+            exit "$rc"
+          fi
+          test "$(cat /tmp/output.log)" = E02_BUNDLED_FIXTURE_UNCERTAINTY_LATCH_ONLY_OK
+          printf 'DUO_UNCERTAINTY stage=FIXTURE result=PASS scope=EXTRACTED_INSTANCE_LOCAL_LATCH_ONLY\n'
+          SWIFT
+
+  admission-model:
+    if: >-
+      github.repository == 'jinzhx2026/duo-cloud-ci' && github.event.repository.private == false &&
+      github.ref == 'refs/heads/codex/duo-provision-273-ci' && github.run_attempt == '1' &&
+      github.event.created == false && github.event.deleted == false && github.event.forced == false &&
+      github.event.before == 'aabe0e44cb63e9092449aa05d20cfe1d917d2946' && github.event.head_commit.message == 'Run isolated uncertainty and admission model checks'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Compile standalone new-admission metadata model
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          unset GH_TOKEN GITHUB_TOKEN || :
+          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+          t=$(mktemp -d)
+          stage=FETCH
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_ADMISSION_MODEL stage=%s result=FAIL\n" "$stage"; fi; rm -rf -- "$t"; exit "$rc"' EXIT
+          cd "$t"
+          test "$(uname -m)" = x86_64
+          git init -q source
+          timeout 100s git -C source -c credential.helper= fetch -q --no-tags --depth=1 https://github.com/jinzhx2026/duo-reader.git 5f7e8cb09da620348753a2c2d63392e840e20317 >fetch.log 2>&1
+          mkdir fixtures
+          stage=PIN
+          timeout 25s python3 -I -B - >pin.log 2>&1 <<'PY'
+          from pathlib import Path
+          import hashlib,json,subprocess
+          commit='5f7e8cb09da620348753a2c2d63392e840e20317'
+          def git(*a):
+              return subprocess.check_output(['git','-C','source',*a])
+          def blob(b):
+              return hashlib.sha1(b'blob '+str(len(b)).encode()+b'\0'+b).hexdigest()
+          assert git('rev-parse',commit+'^{commit}').decode().strip()==commit
+          def get(p,h):
+              q=commit+':'+p
+              assert git('rev-parse',q).decode().strip()==h
+              assert git('cat-file','-t',h).strip()==b'blob'
+              b=git('show',q)
+              assert blob(b)==h
+              return b
+          def change(b,s):
+              assert blob(b)==s['input_sha']
+              start=b
+              for e in s['edits']:
+                  a,z=e['before'].encode(),e['after'].encode()
+                  assert a and z and b.count(a)==1
+                  b=b.replace(a,z,1)
+              assert blob(b)==s['output_sha']
+              reverse=b
+              for e in reversed(s['edits']):
+                  a,z=e['before'].encode(),e['after'].encode()
+                  assert reverse.count(z)==1
+                  reverse=reverse.replace(z,a,1)
+              assert reverse==start
+              return b
+          p='ci/d04-strict-admission-rejection-draft/'
+          m=json.loads(get(p+'METADATA_MODEL.review.json','e0ee5f9a0cfe3d0cd7772e148b0f506c5befecaf'))
+          assert m['base']=='3d9e2a48a46110e294c7692afd7849ad41c2f1e0'
+          assert m['pins']=={"ci/d04-strict-admission-rejection-draft/README.md":"013f77b9596d85a38b7ba0af713c70cdfae7242f","ci/epub-opf-explicit-identity-mode-draft/recipe.json":"6426509ad4ce2c86391ab35d0e3bdfdde0160948","ci/docx-embedding-path-case-draft/recipe.json":"4a7e82c471f9b02b02ffb3bf277bcee506382caa"}
+          for q,h in m['pins'].items(): get(q,h)
+          assert m['files']=={"ci/d04-strict-admission-rejection-draft/StrictNewAdmissionModel.swift":"035e96a8d1537faf2448817bf76a7c1360a31db9","ci/d04-strict-admission-rejection-draft/StrictNewAdmissionModelFixtures.swift":"896cb90e16664b560e8b38a190e452463ebb3610"}
+          assert m['marker']=='DUO_STRICT_NEW_ADMISSION_ABSTRACT_MODEL_FIXTURE_OK'
+          for q,h in m['files'].items(): (Path('fixtures')/Path(q).name).write_bytes(get(q,h))
+          PY
+          printf 'DUO_ADMISSION_MODEL stage=PIN result=PASS compile_units=2 motivation_pins=3 no_source_link=1\n'
+          stage=IMAGE
+          image=docker.io/library/swift@sha256:dea1cda968f50709f8a40d68efc84248c2402a12ec03bf2b0ca76cbafc939a39
+          timeout 160s docker pull -q "$image" >image.log 2>&1
+          stage=ISOLATED
+          timeout 175s docker run --rm -i --pull=never --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges --user "$(id -u):$(id -g)" \
+            --tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777,size=512m \
+            --mount "type=bind,src=$PWD/fixtures,dst=/fixtures,readonly" --workdir /fixtures \
+            -e HOME=/tmp -e CLANG_MODULE_CACHE_PATH=/tmp/module-cache "$image" /bin/bash -se <<'SWIFT'
+          set -euo pipefail
+          stage=VERSION
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_ADMISSION_MODEL stage=%s result=FAIL\n" "$stage"; fi; exit "$rc"' EXIT
+          test "$(uname -m)" = x86_64
+          swiftc --version > /tmp/toolchain
+          grep -Eq 'Swift version 6\.4\.3([[:space:]]|$)' /tmp/toolchain
+          grep -Eq '^Target: x86_64-.*linux' /tmp/toolchain
+          printf 'DUO_ADMISSION_MODEL stage=VERSION swift=6.4.3 platform=linux-x86_64 result=PASS\n'
+          stage=COMPILE
+          timeout 110s swiftc -swift-version 5 -parse-as-library -module-cache-path /tmp/module-cache StrictNewAdmissionModel.swift StrictNewAdmissionModelFixtures.swift -o /tmp/fixed-fixture > /tmp/compile.log 2>&1
+          printf 'DUO_ADMISSION_MODEL stage=COMPILE result=PASS\n'
+          stage=FIXTURE
+          rc=0
+          timeout 25s /tmp/fixed-fixture > /tmp/output.log 2>&1 || rc=$?
+          if [ "$rc" -ne 0 ]; then
+            grep -Eo '[A-Za-z0-9_]+\.swift:[0-9]+' /tmp/output.log | sort -u | head -8 || :
+            printf 'DUO_ADMISSION_MODEL fixture_exit=%s\n' "$rc"
+            exit "$rc"
+          fi
+          test "$(cat /tmp/output.log)" = DUO_STRICT_NEW_ADMISSION_ABSTRACT_MODEL_FIXTURE_OK
+          printf 'DUO_ADMISSION_MODEL stage=FIXTURE result=PASS scope=ABSTRACT_METADATA_DECISION_ONLY\n'
+          SWIFT
