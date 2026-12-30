@@ -1,0 +1,205 @@
+name: Duo isolated fixed visit and shelf preview lifecycle
+on:
+  push:
+    branches: [codex/duo-provision-273-ci]
+    paths: [.github/workflows/duo-isolated-visit-shelf-preview.yml]
+permissions: {}
+concurrency:
+  group: duo-isolated-visit-shelf-preview
+  cancel-in-progress: false
+jobs:
+  fixed-visit:
+    if: >-
+      github.repository == 'jinzhx2026/duo-cloud-ci' && github.event.repository.private == false &&
+      github.ref == 'refs/heads/codex/duo-provision-273-ci' && github.run_attempt == '1' &&
+      github.event.created == false && github.event.deleted == false && github.event.forced == false &&
+      github.event.before == '9af2cba4377c3f014c1ef538326b8c5e3b290014' && github.event.head_commit.message == 'Run isolated fixed visit and shelf preview lifecycle'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Reconstruct exact sources and test committed fixed visit
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          unset GH_TOKEN GITHUB_TOKEN || :
+          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+          t=$(mktemp -d)
+          stage=FETCH
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_FIXED_VISIT stage=%s result=FAIL\n" "$stage"; fi; rm -rf -- "$t"; exit "$rc"' EXIT
+          cd "$t"
+          test "$(uname -m)" = x86_64
+          git init -q source
+          timeout 100s git -C source -c credential.helper= fetch -q --no-tags --depth=1 https://github.com/jinzhx2026/duo-reader.git 7bc387a3d3139a0647abc8986091cac92a9c9093 >fetch.log 2>&1
+          mkdir fixtures
+          stage=PIN
+          timeout 25s python3 -I -B - >pin.log 2>&1 <<'PY'
+          from pathlib import Path
+          import hashlib,json,subprocess
+          commit='7bc387a3d3139a0647abc8986091cac92a9c9093'
+          def git(*a):
+              return subprocess.check_output(['git','-C','source',*a])
+          def blob(b):
+              return hashlib.sha1(b'blob '+str(len(b)).encode()+b'\0'+b).hexdigest()
+          assert git('rev-parse',commit+'^{commit}').decode().strip()==commit
+          def get(p,h):
+              q=commit+':'+p
+              assert git('rev-parse',q).decode().strip()==h
+              assert git('cat-file','-t',h).strip()==b'blob'
+              b=git('show',q)
+              assert blob(b)==h
+              return b
+          def change(b,s):
+              assert blob(b)==s['input_sha']
+              start=b
+              for e in s['edits']:
+                  a,z=e['before'].encode(),e['after'].encode()
+                  assert a and z and b.count(a)==1
+                  b=b.replace(a,z,1)
+              assert blob(b)==s['output_sha']
+              reverse=b
+              for e in reversed(s['edits']):
+                  a,z=e['before'].encode(),e['after'].encode()
+                  assert reverse.count(z)==1
+                  reverse=reverse.replace(z,a,1)
+              assert reverse==start
+              return b
+          rec='DuoReader/ReadingRecord.swift'
+          strict='ci/e01-record-json-admission-draft/StrictReadingRecordJSON.swift'
+          own=json.loads(get('ci/owned-reader-note-typed-draft/recipe.json','ec698d56f6ab064eff8a4d0a4081955183247297'))
+          pdf=json.loads(get('ci/pdf-anchor-lexical-admission-draft/recipe.json','ae5ebce765fce7ca0a000a26a3c5b1a498d9196e'))
+          atl=json.loads(get('ci/e01-strict-atlas-read-draft/recipe.json','88022f17943c08520934dfd1ad731e367964cde0'))
+          pins=json.loads(get('ci/e02-bundled-note-cross-entry-authority-draft/FIXED_PAGE_SOURCE_PINS.review.json','4f05baf3a01675830bb38a1290f99795013495a5'))
+          def selected(r,p):
+              v=[x for x in r['files'] if x['path']==p]
+              assert len(v)==1
+              return v[0]
+          record=change(get(rec,'fd912b6e91bb853492c786a1d42407eb2593cd69'),selected(own,rec))
+          assert pdf['helper']['path']==strict
+          gate=change(change(get(strict,'823f079f91d48458a276ccab197221f6b0c016b8'),pdf['helper']),selected(atl,strict))
+          assert blob(record)==pins['selected']['ReadingRecord']=='de6001158fc53a3df21c48c02a679da86b7518d9'
+          assert blob(gate)==pins['selected']['StrictReadingRecordJSON']=='fd27fa191b0fd95e23f764c434a1985371e16811'
+          base='ci/e02-bundled-note-cross-entry-authority-draft/'
+          v=json.loads(get(base+'FIXED_PAGE_VISIT_SOURCE_PINS.review.json','c050de1bed5bf42df16d778f8e7e18d39e465893'))
+          assert v['base']=='cc9ebb60eb03295136b729a20e8c5f25aa846bbb'
+          assert v['prior']['sha']=='4f05baf3a01675830bb38a1290f99795013495a5'
+          required={'DuoReader/ReaderScreen.swift':'407216f2160bffe7c68f966f095d2d1c977b1992','DuoReader/ContinuousReader.swift':'aa16a281c5832595776c5cbf9b1568ab05bed790','DuoReader/LibraryView.swift':'73ee907b5a7f391022f3b0da3a3c312057e6f882','ci/a06-auto-flow-points-draft/recipe.json':'302ba027d223c9798f286d6ac51a3f249c8f0324','ci/lamp-turn-ack-draft/recipe.json':'7ec316b37982135f1afb3131fc3ec71203f09221','ci/a08-curated-source-current-rebind-draft/recipe.json':'51d141c4fa5d0893e06cbe5ec38760ba520cd373'}
+          assert v['sourcePins']==required
+          for p,z in required.items(): get(p,z)
+          assert v['selected']['ReadingRecord']==blob(record) and v['selected']['StrictReadingRecordJSON']==blob(gate)
+          assert v['api']['sha']=='7798504cc3fd1cd260bd5c9ff7b0a5504723a2e9'
+          assert v['fixture']['sha']=='8245c1710b668d3d5cf2caaf07e6522d217d77e5'
+          assert v['fixture']['expectedMarker']=='E02_BUNDLED_FIXED_PAGE_VISIT_TRANSITION_SOURCE_FIXTURE_OK'
+          items={'ReadingRecord.swift':record,'StrictReadingRecordJSON.swift':gate,
+                 'ReadingWindow.swift':get('DuoReader/ReadingWindow.swift','df8464470469fd4fa812c326450d657ce5c6f25c'),
+                 'ReaderLayout.swift':get('DuoReader/ReaderLayout.swift','4672ad29ff316274d0978520928bb2db875239a4'),
+                 'BundledFixedPageVisitTransition.swift':get(base+'BundledFixedPageVisitTransition.swift','7798504cc3fd1cd260bd5c9ff7b0a5504723a2e9'),
+                 'BundledFixedPageVisitTransitionFixtures.swift':get(base+'BundledFixedPageVisitTransitionFixtures.swift','8245c1710b668d3d5cf2caaf07e6522d217d77e5')}
+          for p,b in items.items():
+              (Path('fixtures')/p).write_bytes(b)
+          PY
+          printf 'DUO_FIXED_VISIT stage=PIN result=PASS compile_units=6 reconstructed=2 source_provenance=6\n'
+          stage=IMAGE
+          image=docker.io/library/swift@sha256:dea1cda968f50709f8a40d68efc84248c2402a12ec03bf2b0ca76cbafc939a39
+          timeout 160s docker pull -q "$image" >image.log 2>&1
+          stage=ISOLATED
+          timeout 175s docker run --rm -i --pull=never --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges --user "$(id -u):$(id -g)" \
+            --tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777,size=512m \
+            --mount "type=bind,src=$PWD/fixtures,dst=/fixtures,readonly" --workdir /fixtures \
+            -e HOME=/tmp -e CLANG_MODULE_CACHE_PATH=/tmp/module-cache "$image" /bin/bash -se <<'SWIFT'
+          set -euo pipefail
+          stage=VERSION
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_FIXED_VISIT stage=%s result=FAIL\n" "$stage"; fi; exit "$rc"' EXIT
+          test "$(uname -m)" = x86_64
+          swiftc --version > /tmp/toolchain
+          grep -Eq 'Swift version 6\.4\.3([[:space:]]|$)' /tmp/toolchain
+          grep -Eq '^Target: x86_64-.*linux' /tmp/toolchain
+          printf 'DUO_FIXED_VISIT stage=VERSION swift=6.4.3 platform=linux-x86_64 result=PASS\n'
+          stage=COMPILE
+          timeout 110s swiftc -swift-version 5 -parse-as-library -module-cache-path /tmp/module-cache ReadingWindow.swift ReaderLayout.swift ReadingRecord.swift StrictReadingRecordJSON.swift BundledFixedPageVisitTransition.swift BundledFixedPageVisitTransitionFixtures.swift -o /tmp/fixed-fixture > /tmp/compile.log 2>&1
+          printf 'DUO_FIXED_VISIT stage=COMPILE result=PASS\n'
+          stage=FIXTURE
+          timeout 25s /tmp/fixed-fixture > /tmp/output.log 2>&1
+          test "$(cat /tmp/output.log)" = E02_BUNDLED_FIXED_PAGE_VISIT_TRANSITION_SOURCE_FIXTURE_OK
+          printf 'DUO_FIXED_VISIT stage=FIXTURE result=PASS scope=VISIT_PROPOSAL_ONLY\n'
+          SWIFT
+  shelf-preview:
+    if: >-
+      github.repository == 'jinzhx2026/duo-cloud-ci' && github.event.repository.private == false &&
+      github.ref == 'refs/heads/codex/duo-provision-273-ci' && github.run_attempt == '1' &&
+      github.event.created == false && github.event.deleted == false && github.event.forced == false &&
+      github.event.before == '9af2cba4377c3f014c1ef538326b8c5e3b290014' && github.event.head_commit.message == 'Run isolated fixed visit and shelf preview lifecycle'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Test exact dormant shelf preview lifecycle
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          unset GH_TOKEN GITHUB_TOKEN || :
+          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+          t=$(mktemp -d)
+          stage=FETCH
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_SHELF_PREVIEW stage=%s result=FAIL\n" "$stage"; fi; rm -rf -- "$t"; exit "$rc"' EXIT
+          cd "$t"
+          test "$(uname -m)" = x86_64
+          git init -q source
+          timeout 100s git -C source -c credential.helper= fetch -q --no-tags --depth=1 https://github.com/jinzhx2026/duo-reader.git 7bc387a3d3139a0647abc8986091cac92a9c9093 >fetch.log 2>&1
+          mkdir fixtures
+          stage=PIN
+          timeout 25s python3 -I -B - >pin.log 2>&1 <<'PY'
+          from pathlib import Path
+          import hashlib,json,subprocess
+          commit='7bc387a3d3139a0647abc8986091cac92a9c9093'
+          def git(*a):
+              return subprocess.check_output(['git','-C','source',*a])
+          def blob(b):
+              return hashlib.sha1(b'blob '+str(len(b)).encode()+b'\0'+b).hexdigest()
+          assert git('rev-parse',commit+'^{commit}').decode().strip()==commit
+          def get(p,h):
+              q=commit+':'+p
+              assert git('rev-parse',q).decode().strip()==h
+              assert git('cat-file','-t',h).strip()==b'blob'
+              b=git('show',q)
+              assert blob(b)==h
+              return b
+          base='ci/imported-block-representation-draft/'
+          r=json.loads(get(base+'SHELF_PREVIEW_LIFECYCLE_PINS.review.json','349fac1d3a477928e78c01ca3689cb98adb4c037'))
+          assert r['base']=='cc9ebb60eb03295136b729a20e8c5f25aa846bbb'
+          required={'DuoReader/ShelfView.swift':'e6eb00a5ad3e8abbb90fa9c5a191d0fcf3ec5284','DuoReader/LibraryView.swift':'73ee907b5a7f391022f3b0da3a3c312057e6f882','DuoReader/PersonalShelf.swift':'ad378abbd5e015fba5a144a9e52a29a7a9bcb516','ci/e01-final-available-dependency-draft/manifest.json':'105db0468f8abc57fbdf2b27a6072df788eeec96','ci/owned-opening-preview-draft/recipe.json':'6fcb10486709a3cb9f4535c25a7450cba5eae764','ci/owned-text-writer-wrapper-draft/recipe.json':'40dd7e7be966f562e136f4f21778129b120b0a81','ci/e01-verified-atlas-read-owner-draft/recipe.json':'27d333f537e724416b06691ca1eb0ef48bdf3344','ci/e01-direct-atlas-note-owner-draft/recipe.json':'427f9a78964dd59792a72fa9361962df37066ae3','ci/owned-shelf-display-admission-draft/recipe.json':'d5b5205a33352194f070c3b3ca9979bdee089960','ci/owned-pdf-shelf-display-draft/recipe.json':'ed668ba4868566946fad565daa772643ba22b743','ci/a06-auto-flow-points-draft/recipe.json':'302ba027d223c9798f286d6ac51a3f249c8f0324','ci/b10-opening-session-quiet-draft/recipe.json':'e7efb59c4603c7d97f7abc07fe699caadd4c42e4'}
+          assert r['sourcePins']==required and len(r['selectors'])==14
+          sources={p:get(p,z) for p,z in required.items()}
+          assert r['api']['sha']=='ce252bfaa9cb948484a173c442bfb3734e758595'
+          assert r['fixture']['sha']=='0dbaec2a52e735010299ad9213ef2281c008a17a'
+          assert r['fixture']['expectedMarker']=='SHELF_READONLY_PREVIEW_LIFECYCLE_SOURCE_FIXTURE_OK'
+          for f,h in [('ShelfReadOnlyPreviewLifecycleV2.swift','ce252bfaa9cb948484a173c442bfb3734e758595'),('ShelfReadOnlyPreviewLifecycleV2Fixtures.swift','0dbaec2a52e735010299ad9213ef2281c008a17a')]:
+              (Path('fixtures')/f).write_bytes(get(base+f,h))
+          PY
+          printf 'DUO_SHELF_PREVIEW stage=PIN result=PASS compile_units=2 source_provenance=12 selector_manifest_only=14\n'
+          stage=IMAGE
+          image=docker.io/library/swift@sha256:dea1cda968f50709f8a40d68efc84248c2402a12ec03bf2b0ca76cbafc939a39
+          timeout 160s docker pull -q "$image" >image.log 2>&1
+          stage=ISOLATED
+          timeout 175s docker run --rm -i --pull=never --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges --user "$(id -u):$(id -g)" \
+            --tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777,size=512m \
+            --mount "type=bind,src=$PWD/fixtures,dst=/fixtures,readonly" --workdir /fixtures \
+            -e HOME=/tmp -e CLANG_MODULE_CACHE_PATH=/tmp/module-cache "$image" /bin/bash -se <<'SWIFT'
+          set -euo pipefail
+          stage=VERSION
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_SHELF_PREVIEW stage=%s result=FAIL\n" "$stage"; fi; exit "$rc"' EXIT
+          test "$(uname -m)" = x86_64
+          swiftc --version > /tmp/toolchain
+          grep -Eq 'Swift version 6\.4\.3([[:space:]]|$)' /tmp/toolchain
+          grep -Eq '^Target: x86_64-.*linux' /tmp/toolchain
+          printf 'DUO_SHELF_PREVIEW stage=VERSION swift=6.4.3 platform=linux-x86_64 result=PASS\n'
+          stage=COMPILE
+          timeout 110s swiftc -swift-version 5 -parse-as-library -module-cache-path /tmp/module-cache ShelfReadOnlyPreviewLifecycleV2.swift ShelfReadOnlyPreviewLifecycleV2Fixtures.swift -o /tmp/fixed-fixture > /tmp/compile.log 2>&1
+          printf 'DUO_SHELF_PREVIEW stage=COMPILE result=PASS\n'
+          stage=FIXTURE
+          timeout 25s /tmp/fixed-fixture > /tmp/output.log 2>&1
+          test "$(cat /tmp/output.log)" = SHELF_READONLY_PREVIEW_LIFECYCLE_SOURCE_FIXTURE_OK
+          printf 'DUO_SHELF_PREVIEW stage=FIXTURE result=PASS scope=SHELF_LIFECYCLE_MODEL_ONLY\n'
+          SWIFT
