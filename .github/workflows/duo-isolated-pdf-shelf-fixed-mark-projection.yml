@@ -1,0 +1,108 @@
+name: Duo isolated PDF fixed mark projection
+on:
+  push:
+    branches: [codex/duo-provision-273-ci]
+    paths: [.github/workflows/duo-isolated-pdf-shelf-fixed-mark-projection.yml]
+permissions: {}
+concurrency:
+  group: duo-isolated-pdf-shelf-fixed-mark-projection
+  cancel-in-progress: false
+jobs:
+  pdf-shelf-fixed-mark-projection:
+    if: >-
+      github.repository == 'jinzhx2026/duo-cloud-ci' && github.event.repository.private == false &&
+      github.ref == 'refs/heads/codex/duo-provision-273-ci' && github.run_attempt == '1' &&
+      github.event.created == false && github.event.deleted == false && github.event.forced == false &&
+      github.event.before == '14ac2fee79c8c04c53550a96f6b38a825398fe48' && github.event.head_commit.message == 'Run isolated PDF fixed mark projection'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Test fixed PDF mark evidence under explicit synthetic count premise
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          unset GH_TOKEN GITHUB_TOKEN || :
+          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+          t=$(mktemp -d)
+          stage=FETCH
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_PDF_FIXED_MARK_PROJECTION stage=%s result=FAIL\n" "$stage"; fi; rm -rf -- "$t"; exit "$rc"' EXIT
+          cd "$t"
+          test "$(uname -m)" = x86_64
+          git init -q source
+          timeout 100s git -C source -c credential.helper= fetch -q --no-tags --depth=1 https://github.com/jinzhx2026/duo-reader.git 23c61337d044d3b520ade714f775c345289a2a3e 9d9e948107681783d7d17b7dd222bf081674f18a >fetch.log 2>&1
+          mkdir scripts
+          stage=PIN
+          timeout 25s python3 -I -B - >pin.log 2>&1 <<'PY'
+          from pathlib import Path
+          import hashlib,subprocess
+          commit='23c61337d044d3b520ade714f775c345289a2a3e'
+          def git(*a):
+              return subprocess.check_output(['git','--no-replace-objects','-C','source',*a])
+          def blob(b):
+              return hashlib.sha1(b'blob '+str(len(b)).encode()+b'\0'+b).hexdigest()
+          assert git('rev-parse',commit+'^{commit}').decode().strip()==commit
+          assert git('rev-parse',commit+'^{tree}').decode().strip()=='8f4e332d579a9c24903b7aeb58b6f089cb147857'
+          p='ci/pdf-shelf-fixed-mark-projection-draft/'
+          pins={'recipe.json':'01681c14e70ab5497c3233e52f1973cd12d0a39f','PDFShelfMarkProjection.swift':'ae54ff132b9577b4db78d61baac33a680ccfb753','PDFShelfMarkProjectionChecks.swift':'c972de71ac33f5972b3b9f6b099af85e17ec0138','prepare.py':'ca38f3d1b63bbef94bf695710c6216a7ca0e1b38','README.md':'7389ae13c65f57df14596b7eec1abed28cf163c2'}
+          for q,h in pins.items():
+              spec=commit+':'+p+q
+              assert git('rev-parse',spec).decode().strip()==h
+              assert git('cat-file','-t',h).strip()==b'blob'
+              b=git('show',spec)
+              assert blob(b)==h
+              if q!='README.md': (Path('scripts')/q).write_bytes(b)
+          PY
+          printf 'DUO_PDF_FIXED_MARK_PROJECTION stage=PIN result=PASS fixture_inputs=5\n'
+          stage=PREPARE
+          timeout 60s python3 -I -B scripts/prepare.py "$PWD/source" "$PWD/fixtures" >prepare.log 2>&1
+          test "$(cat prepare.log)" = 'PDF SHELF FIXED POSITION MARK SOURCE VERIFIED'
+          printf 'DUO_PDF_FIXED_MARK_PROJECTION stage=PREPARE result=PASS compile_units=7 source_samples=0\n'
+          stage=IMAGE
+          image=docker.io/library/swift@sha256:dea1cda968f50709f8a40d68efc84248c2402a12ec03bf2b0ca76cbafc939a39
+          timeout 160s docker pull -q "$image" >image.log 2>&1
+          stage=ISOLATED
+          timeout 175s docker run --rm -i --pull=never --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges --user "$(id -u):$(id -g)" \
+            --tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777,size=512m \
+            --mount "type=bind,src=$PWD/fixtures,dst=/fixtures,readonly" --workdir /fixtures \
+            -e HOME=/tmp -e CLANG_MODULE_CACHE_PATH=/tmp/module-cache "$image" /bin/bash -se <<'SWIFT'
+          set -euo pipefail
+          stage=VERSION
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_PDF_FIXED_MARK_PROJECTION stage=%s result=FAIL\n" "$stage"; fi; exit "$rc"' EXIT
+          test "$(uname -m)" = x86_64
+          swiftc --version > /tmp/toolchain
+          grep -Eq 'Swift version 6\.4\.3([[:space:]]|$)' /tmp/toolchain
+          grep -Eq '^Target: x86_64-.*linux' /tmp/toolchain
+          printf 'DUO_PDF_FIXED_MARK_PROJECTION stage=VERSION swift=6.4.3 platform=linux-x86_64 result=PASS\n'
+          stage=COMPILE
+          rc=0
+          timeout 110s swiftc -swift-version 5 -parse-as-library -module-cache-path /tmp/module-cache ReadingRecord.swift ReadingWindow.swift ReaderLayout.swift IsolatedPDFPairEnvelope.swift StrictReadingRecordJSON.swift PDFShelfMarkProjection.swift PDFShelfMarkProjectionChecks.swift -o /tmp/fixed-fixture >/tmp/compile.log 2>&1 || rc=$?
+          if [ "$rc" -ne 0 ]; then
+            LC_ALL=C awk 'match($0,/(ReadingRecord|ReadingWindow|ReaderLayout|IsolatedPDFPairEnvelope|StrictReadingRecordJSON|PDFShelfMarkProjection|PDFShelfMarkProjectionChecks)\.swift:[0-9]+(:[0-9]+)?: error:/) {
+              start=RSTART; width=RLENGTH
+              loc=substr($0,start,width);sub(/: error:$/,"",loc)
+              msg=substr($0,start+width);category="OTHER"
+              if (msg ~ /value of optional type.*must be unwrapped/) category="OPTIONAL_UNWRAP"
+              else if (msg ~ /cannot convert|conflicting arguments/) category="TYPE"
+              else if (msg ~ /cannot find.*in scope|has no member/) category="MISSING_SYMBOL"
+              else if (msg ~ /ambiguous use/) category="AMBIGUOUS"
+              else if (msg ~ /can throw|not marked with.*try|throwing function/) category="THROWS"
+              else if (msg ~ /actor-isolated|actor isolation|main actor/) category="ACTOR"
+              key=loc " " category
+              if (!(key in seen) && printed<12) {seen[key]=1;printed++;printf "DUO_PDF_FIXED_MARK_PROJECTION location=%s category=%s\n",loc,category}
+            }
+            END {if (printed==0) print "DUO_PDF_FIXED_MARK_PROJECTION location=NONE category=UNCLASSIFIED"}' /tmp/compile.log
+            printf 'DUO_PDF_FIXED_MARK_PROJECTION compiler_exit=%s\n' "$rc"; exit "$rc"
+          fi
+          printf 'DUO_PDF_FIXED_MARK_PROJECTION stage=COMPILE result=PASS\n'
+          stage=FIXTURE
+          rc=0
+          timeout 25s /tmp/fixed-fixture > /tmp/output.log 2>&1 || rc=$?
+          if [ "$rc" -ne 0 ]; then
+            printf 'DUO_PDF_FIXED_MARK_PROJECTION fixture_exit=%s\n' "$rc"
+            exit "$rc"
+          fi
+          test "$(cat /tmp/output.log)" = "PDF_SHELF_FIXED_POSITION_MARK_PROJECTION_ONLY_OK 22"
+          printf 'DUO_PDF_FIXED_MARK_PROJECTION stage=FIXTURE result=PASS cases=22 scope=ACTUAL_SYNTHETIC_FIXED_PAGE_MARK_PROJECTION_ONLY_NO_PDFKIT\n'
+          SWIFT
