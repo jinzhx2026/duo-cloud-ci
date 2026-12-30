@@ -1,0 +1,56 @@
+name: Duo isolated A03 outer eligibility
+on:
+  push:
+    branches: [codex/duo-provision-273-ci]
+    paths: [.github/workflows/duo-isolated-a03-outer-eligibility.yml]
+permissions: {}
+concurrency:
+  group: duo-isolated-a03-outer-eligibility
+  cancel-in-progress: false
+jobs:
+  a03-outer:
+    if: >-
+      github.repository == 'jinzhx2026/duo-cloud-ci' && github.event.repository.private == false &&
+      github.ref == 'refs/heads/codex/duo-provision-273-ci' && github.run_attempt == '1' &&
+      github.event.created == false && github.event.deleted == false && github.event.forced == false &&
+      github.event.before == '9f3e03479617212260bfec2390eaeb5ad696f41e' && github.event.head_commit.message == 'Execute pinned A03 outer eligibility synthetic controls only'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - name: Run pinned A03 outer synthetic ZIP controls only
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          unset GH_TOKEN GITHUB_TOKEN || :
+          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+          t=$(mktemp -d)
+          trap 'rm -rf -- "$t"' EXIT
+          cd "$t"
+          src='f4014af1f9e89a171f899bd405e109f96403a8be'
+          path='ci/a03-private-outer-eligibility-draft'
+          plain='ci/a03-private-receipt-eligibility-draft'
+          git init -q source
+          timeout 90s git -C source -c credential.helper= fetch -q --no-tags --depth=1 https://github.com/jinzhx2026/duo-reader.git "$src" > fetch.log 2>&1
+          test "$(git -C source rev-parse "$src^{commit}")" = "$src"
+          test "$(git -C source rev-parse "$src^{tree}")" = d69aa4838d6f67ed0385c2bb79f5ff5cb83ddeef
+          test "$(git -C source rev-parse "$src:$plain/a03_plaintext.py")" = d363e325556c37a5f8c88ee31570a12486c7a676
+          test "$(git -C source rev-parse "$src:$path/a03_outer.py")" = 0556164ce0b70c64646e2f43609cfb40a4804921
+          test "$(git -C source rev-parse "$src:$path/test_a03_outer.py")" = 3c0226ca80a720dfc29ba877b8eac56b0aaf184e
+          test "$(git -C source rev-parse "$src:$path/README.md")" = ab88e7b2b1dd09f8cfd7018a1e7f2260b9bf084e
+          git -C source show "$src:$plain/a03_plaintext.py" > a03_plaintext.py
+          git -C source show "$src:$path/a03_outer.py" > a03_outer.py
+          git -C source show "$src:$path/test_a03_outer.py" > test_a03_outer.py
+          test "$(git -C source hash-object "$t/a03_plaintext.py")" = d363e325556c37a5f8c88ee31570a12486c7a676
+          test "$(git -C source hash-object "$t/a03_outer.py")" = 0556164ce0b70c64646e2f43609cfb40a4804921
+          test "$(git -C source hash-object "$t/test_a03_outer.py")" = 3c0226ca80a720dfc29ba877b8eac56b0aaf184e
+          printf 'DUO_A03_OUTER phase=PIN outcome=PASS files=4\n'
+          ver=$(python3 --version)
+          [[ "$ver" =~ ^Python\ 3\.[0-9]+\.[0-9]+$ ]]
+          printf 'DUO_A03_OUTER phase=VERSION version=%s\n' "${ver#Python }"
+          if ! out=$(timeout 25s env -i PATH=/usr/bin:/bin HOME="$t" LC_ALL=C python3 -I -B -c 'exec(open("a03_plaintext.py").read()); exec(open("a03_outer.py").read()); exec(open("test_a03_outer.py").read())' 2> run.err); then
+            printf 'DUO_A03_OUTER phase=FIXTURE outcome=FAIL\n'; exit 1
+          fi
+          test "$out" = 'A03_OUTER_BYTES_ONLY_OK positive=2 negative=21 auth=NOT_TESTED media=NOT_TESTED'
+          printf '%s\n' "$out"
+          printf 'DUO_A03_OUTER phase=FIXTURE outcome=PASS scope=SYNTHETIC_ZIP_ONLY\n'
