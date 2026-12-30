@@ -1,0 +1,114 @@
+name: Duo isolated D04 local stage release
+on:
+  push:
+    branches: [codex/duo-provision-273-ci]
+    paths: [.github/workflows/duo-isolated-local-stage-release.yml]
+permissions: {}
+concurrency:
+  group: duo-isolated-local-stage-release
+  cancel-in-progress: false
+jobs:
+  local-stage-release:
+    if: >-
+      github.repository == 'jinzhx2026/duo-cloud-ci' && github.event.repository.private == false &&
+      github.ref == 'refs/heads/codex/duo-provision-273-ci' && github.run_attempt == '1' &&
+      github.event.created == false && github.event.deleted == false && github.event.forced == false &&
+      github.event.before == '42c1c399abbb7ebd17f56f1852b06b54067d56ee' && github.event.head_commit.message == 'Run isolated D04 local committed stage release'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Test exact cooperating committed stage release and fresh observer
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          unset GH_TOKEN GITHUB_TOKEN || :
+          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+          t=$(mktemp -d)
+          stage=FETCH
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_LOCAL_STAGE_RELEASE stage=%s result=FAIL\n" "$stage"; fi; rm -rf -- "$t"; exit "$rc"' EXIT
+          cd "$t"
+          test "$(uname -m)" = x86_64
+          git init -q source
+          timeout 100s git -C source -c credential.helper= fetch -q --no-tags --depth=1 https://github.com/jinzhx2026/duo-reader.git dbeafb0cfff0c630eeab492c6be5b0adc9fea609 14007ce4acd16a64170c94264817b2b6863adb80 83b55b1bbeda9c8a2a360f6356ca0b4cc6c0d25b d607e78bf9a662d054187e43451618423eb5607f >fetch.log 2>&1
+          mkdir scripts
+          stage=PIN
+          timeout 25s python3 -I -B - >pin.log 2>&1 <<'PY'
+          from pathlib import Path
+          import hashlib,subprocess
+          commit='dbeafb0cfff0c630eeab492c6be5b0adc9fea609'
+          def git(*a):
+              return subprocess.check_output(['git','--no-replace-objects','-C','source',*a])
+          def blob(b):
+              return hashlib.sha1(b'blob '+str(len(b)).encode()+b'\0'+b).hexdigest()
+          assert git('rev-parse',commit+'^{commit}').decode().strip()==commit
+          assert git('rev-parse',commit+'^{tree}').decode().strip()=='a1953485ce9f303a23c722f3c2069292829b74d6'
+          p='ci/d04-local-stage-release-draft/'
+          pins={'recipe.json':'80809b360f8f33cd3fb802b981e0907915df7f4c','run_fixture.sh':'6563f9efedc21e5cfef1b1e7c2ec5a3b5f433e47','prepare.py':'01f384967e0f70bc4a7e5ee835ce62f2a2ae49b0','README.md':'b2749ecabb3209febddc1037d2b089b23334a1d6'}
+          for q,h in pins.items():
+              spec=commit+':'+p+q
+              assert git('rev-parse',spec).decode().strip()==h
+              assert git('cat-file','-t',h).strip()==b'blob'
+              b=git('show',spec)
+              assert blob(b)==h
+              if q!='README.md': (Path('scripts')/q).write_bytes(b)
+          PY
+          printf 'DUO_LOCAL_STAGE_RELEASE stage=PIN result=PASS fixture_inputs=4\n'
+          stage=PREPARE
+          timeout 180s python3 -I -B scripts/prepare.py "$PWD/source" "$PWD/fixtures" >prepare.log 2>&1
+          test "$(cat prepare.log)" = 'D04 LOCAL CATALOG STAGE RELEASE SOURCE VERIFIED'
+          printf 'DUO_LOCAL_STAGE_RELEASE stage=PREPARE result=PASS compile_units=9 source_samples=4\n'
+          stage=IMAGE
+          image=docker.io/library/swift@sha256:dea1cda968f50709f8a40d68efc84248c2402a12ec03bf2b0ca76cbafc939a39
+          timeout 160s docker pull -q "$image" >image.log 2>&1
+          stage=ISOLATED
+          timeout 220s docker run --rm -i --pull=never --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges --user "$(id -u):$(id -g)" \
+            --tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777,size=512m \
+            --mount "type=bind,src=$PWD/fixtures,dst=/fixtures,readonly" --workdir /fixtures \
+            -e HOME=/tmp -e CLANG_MODULE_CACHE_PATH=/tmp/module-cache "$image" /bin/bash -se <<'SWIFT'
+          set -euo pipefail
+          stage=VERSION
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_LOCAL_STAGE_RELEASE stage=%s result=FAIL\n" "$stage"; fi; exit "$rc"' EXIT
+          test "$(uname -m)" = x86_64
+          swiftc --version > /tmp/toolchain
+          grep -Eq 'Swift version 6\.4\.3([[:space:]]|$)' /tmp/toolchain
+          grep -Eq '^Target: x86_64-.*linux' /tmp/toolchain
+          printf 'DUO_LOCAL_STAGE_RELEASE stage=VERSION swift=6.4.3 platform=linux-x86_64 result=PASS\n'
+          stage=SHA_BEFORE
+          sha256sum -c sha256sums >/tmp/sha-before.log 2>&1
+          printf 'DUO_LOCAL_STAGE_RELEASE stage=SHA_BEFORE result=PASS samples=4\n'
+          stage=COMPILE
+          rc=0
+          timeout 110s swiftc -swift-version 5 -parse-as-library -module-cache-path /tmp/module-cache StrictCopiedSourceRead.swift PendingFixtureStore.swift LocalHTMLPreview.swift LocalDelimitedPreview.swift LocalJSONPreview.swift CollectionModel.swift IsolatedNoReplaceFile.swift IsolatedRecordFile.swift LocalCatalogJoinChecks.swift -o /tmp/fixed-fixture >/tmp/compile.log 2>&1 || rc=$?
+          if [ "$rc" -ne 0 ]; then
+            LC_ALL=C awk 'match($0,/(StrictCopiedSourceRead|PendingFixtureStore|LocalHTMLPreview|LocalDelimitedPreview|LocalJSONPreview|CollectionModel|IsolatedNoReplaceFile|IsolatedRecordFile|LocalCatalogJoinChecks)\.swift:[0-9]+(:[0-9]+)?: error:/) {
+              start=RSTART; width=RLENGTH
+              loc=substr($0,start,width);sub(/: error:$/,"",loc)
+              msg=substr($0,start+width);category="OTHER"
+              if (msg ~ /value of optional type.*must be unwrapped/) category="OPTIONAL_UNWRAP"
+              else if (msg ~ /cannot convert|conflicting arguments/) category="TYPE"
+              else if (msg ~ /cannot find.*in scope|has no member/) category="MISSING_SYMBOL"
+              else if (msg ~ /ambiguous use/) category="AMBIGUOUS"
+              else if (msg ~ /can throw|not marked with.*try|throwing function/) category="THROWS"
+              else if (msg ~ /actor-isolated|actor isolation|main actor/) category="ACTOR"
+              key=loc " " category
+              if (!(key in seen) && printed<12) {seen[key]=1;printed++;printf "DUO_LOCAL_STAGE_RELEASE location=%s category=%s\n",loc,category}
+            }
+            END {if (printed==0) print "DUO_LOCAL_STAGE_RELEASE location=NONE category=UNCLASSIFIED"}' /tmp/compile.log
+            printf 'DUO_LOCAL_STAGE_RELEASE compiler_exit=%s\n' "$rc"; exit "$rc"
+          fi
+          printf 'DUO_LOCAL_STAGE_RELEASE stage=COMPILE result=PASS\n'
+          stage=FIXTURE
+          rc=0
+          timeout 75s /bin/bash /fixtures/run_fixture.sh /tmp/fixed-fixture /fixtures > /tmp/output.log 2>&1 || rc=$?
+          if [ "$rc" -ne 0 ]; then
+            printf 'DUO_LOCAL_STAGE_RELEASE fixture_exit=%s\n' "$rc"
+            exit "$rc"
+          fi
+          test "$(cat /tmp/output.log)" = "D04 LOCAL CATALOG STAGE RELEASE SYNTHETIC OK 16+12 FRESH_OBSERVER_OK"
+          printf 'DUO_LOCAL_STAGE_RELEASE stage=FIXTURE result=PASS prior_cases=16 release_cases=12 fresh_observer=1 scope=ACTUAL_COOPERATING_SYNTHETIC_STAGE_RELEASE_ONLY\n'
+          stage=SHA_AFTER
+          sha256sum -c sha256sums >/tmp/sha-after.log 2>&1
+          printf 'DUO_LOCAL_STAGE_RELEASE stage=SHA_AFTER result=PASS samples=4\n'
+          SWIFT
