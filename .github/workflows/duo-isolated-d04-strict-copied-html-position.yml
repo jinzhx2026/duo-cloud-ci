@@ -1,0 +1,122 @@
+name: Duo isolated copied HTML position
+on:
+  push:
+    branches: [codex/duo-provision-273-ci]
+    paths: [.github/workflows/duo-isolated-d04-strict-copied-html-position.yml]
+permissions: {}
+concurrency:
+  group: duo-isolated-d04-strict-copied-html-position
+  cancel-in-progress: false
+jobs:
+  local-html-position:
+    if: >-
+      github.repository == 'jinzhx2026/duo-cloud-ci' && github.event.repository.private == false &&
+      github.ref == 'refs/heads/codex/duo-provision-273-ci' && github.run_attempt == '1' &&
+      github.event.created == false && github.event.deleted == false && github.event.forced == false &&
+      github.event.before == '79946d9bf136e7d881f4e22d9f4271579d6c2c95' && github.event.head_commit.message == 'Run isolated D04 copied HTML position'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Test exact copied HTML and HTM endpoint and position scope
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          unset GH_TOKEN GITHUB_TOKEN || :
+          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+          t=$(mktemp -d)
+          stage=FETCH
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_D04_HTML_POSITION stage=%s result=FAIL\n" "$stage"; fi; rm -rf -- "$t"; exit "$rc"' EXIT
+          cd "$t"
+          test "$(uname -m)" = x86_64
+          git init -q source
+          timeout 100s git -C source -c credential.helper= fetch -q --no-tags --depth=1 https://github.com/jinzhx2026/duo-reader.git e02d76189fb407beac1f8df1e25dbaa2a6b8effe >fetch.log 2>&1
+          mkdir scripts pinned
+          stage=PIN
+          timeout 25s python3 -I -B - >pin.log 2>&1 <<'PY'
+          from pathlib import Path
+          import hashlib,subprocess
+          commit='e02d76189fb407beac1f8df1e25dbaa2a6b8effe'
+          def git(*a):
+              return subprocess.check_output(['git','--no-replace-objects','-C','source',*a])
+          def blob(b):
+              return hashlib.sha1(b'blob '+str(len(b)).encode()+b'\0'+b).hexdigest()
+          assert git('rev-parse',commit+'^{commit}').decode().strip()==commit
+          assert git('rev-parse',commit+'^{tree}').decode().strip()=='ca62f12517f70febcc0372076667d6f434d9b374'
+          draft='ci/d04-strict-copied-html-position-draft/'
+          prior='ci/d04-strict-admission-rejection-draft/'
+          pins={
+              draft+'README.md':('scripts','2221fa9437e9c99712f67d41933000752beec755'),
+              draft+'StrictCopiedHTMLPositionChecks.swift':('scripts','a91c2b764e00a9f5d35d4edd90222c24516fe10b'),
+              draft+'prepare.py':('scripts','b31e0d6e0b62a30f09c18acae9771bcb13a761ae'),
+              draft+'recipe.json':('scripts','5a92b662cfb6bfdcf8f0eef687d4a14647341513'),
+              prior+'StrictCopiedSourceRead.swift':('pinned','4b7c1c51349b8e8020d0239fe79896d91d2b3807'),
+              prior+'PendingFixtureStore.swift':('pinned','953c8c590c119844386b3a09257f40c61e3d8d7a'),
+              'ci/local-html-preview-draft/LocalHTMLPreview.swift':('pinned','0978d1095360cf7fd992a68b3b4a189ea77ad807')}
+          for q,(dest,h) in pins.items():
+              spec=commit+':'+q
+              assert git('rev-parse',spec).decode().strip()==h
+              assert git('cat-file','-t',h).strip()==b'blob'
+              b=git('show',spec)
+              assert blob(b)==h
+              if not q.endswith('README.md'): (Path(dest)/Path(q).name).write_bytes(b)
+          PY
+          printf 'DUO_D04_HTML_POSITION stage=PIN result=PASS fixture_inputs=7\n'
+          stage=PREPARE
+          timeout 60s python3 -I -B scripts/prepare.py "$PWD/pinned" "$PWD/fixtures" >prepare.log 2>&1
+          test "$(cat prepare.log)" = 'D04 STRICT COPIED HTML POSITION INPUTS VERIFIED'
+          printf 'DUO_D04_HTML_POSITION stage=PREPARE result=PASS compile_units=4 source_files=17 samples=12\n'
+          stage=IMAGE
+          image=docker.io/library/swift@sha256:dea1cda968f50709f8a40d68efc84248c2402a12ec03bf2b0ca76cbafc939a39
+          timeout 160s docker pull -q "$image" >image.log 2>&1
+          stage=ISOLATED
+          timeout 175s docker run --rm -i --pull=never --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges --user "$(id -u):$(id -g)" \
+            --tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777,size=512m \
+            --mount "type=bind,src=$PWD/fixtures,dst=/fixtures,readonly" --workdir /fixtures \
+            -e HOME=/tmp -e CLANG_MODULE_CACHE_PATH=/tmp/module-cache "$image" /bin/bash -se <<'SWIFT'
+          set -euo pipefail
+          stage=VERSION
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_D04_HTML_POSITION stage=%s result=FAIL\n" "$stage"; fi; exit "$rc"' EXIT
+          test "$(uname -m)" = x86_64
+          swiftc --version > /tmp/toolchain
+          grep -Eq 'Swift version 6\.4\.3([[:space:]]|$)' /tmp/toolchain
+          grep -Eq '^Target: x86_64-.*linux' /tmp/toolchain
+          printf 'DUO_D04_HTML_POSITION stage=VERSION swift=6.4.3 platform=linux-x86_64 result=PASS\n'
+          stage=SHA_BEFORE
+          sha256sum -c sha256sums >/tmp/sha-before.log 2>&1
+          printf 'DUO_D04_HTML_POSITION stage=SHA_BEFORE result=PASS files=17 samples=12\n'
+          stage=COMPILE
+          rc=0
+          timeout 110s swiftc -swift-version 5 -parse-as-library -module-cache-path /tmp/module-cache StrictCopiedSourceRead.swift PendingFixtureStore.swift LocalHTMLPreview.swift StrictCopiedHTMLPositionChecks.swift -o /tmp/fixed-fixture >/tmp/compile.log 2>&1 || rc=$?
+          if [ "$rc" -ne 0 ]; then
+            LC_ALL=C awk 'match($0,/(StrictCopiedSourceRead|PendingFixtureStore|LocalHTMLPreview|StrictCopiedHTMLPositionChecks)\.swift:[0-9]+(:[0-9]+)?: error:/) {
+              start=RSTART; width=RLENGTH
+              loc=substr($0,start,width);sub(/: error:$/,"",loc)
+              msg=substr($0,start+width);category="OTHER"
+              if (msg ~ /value of optional type.*must be unwrapped/) category="OPTIONAL_UNWRAP"
+              else if (msg ~ /cannot convert|conflicting arguments/) category="TYPE"
+              else if (msg ~ /cannot find.*in scope|has no member/) category="MISSING_SYMBOL"
+              else if (msg ~ /ambiguous use/) category="AMBIGUOUS"
+              else if (msg ~ /can throw|not marked with.*try|throwing function/) category="THROWS"
+              else if (msg ~ /actor-isolated|actor isolation|main actor/) category="ACTOR"
+              key=loc " " category
+              if (!(key in seen) && printed<12) {seen[key]=1;printed++;printf "DUO_D04_HTML_POSITION location=%s category=%s\n",loc,category}
+            }
+            END {if (printed==0) print "DUO_D04_HTML_POSITION location=NONE category=UNCLASSIFIED"}' /tmp/compile.log
+            printf 'DUO_D04_HTML_POSITION compiler_exit=%s\n' "$rc"; exit "$rc"
+          fi
+          printf 'DUO_D04_HTML_POSITION stage=COMPILE result=PASS\n'
+          stage=FIXTURE
+          rc=0
+          timeout 25s /tmp/fixed-fixture /fixtures > /tmp/output.log 2>&1 || rc=$?
+          if [ "$rc" -ne 0 ]; then
+            printf 'DUO_D04_HTML_POSITION fixture_exit=%s\n' "$rc"
+            exit "$rc"
+          fi
+          test "$(cat /tmp/output.log)" = "D04 STRICT COPIED HTML POSITION SYNTHETIC OK 41"
+          printf 'DUO_D04_HTML_POSITION stage=FIXTURE result=PASS cases=41 scope=ACTUAL_SYNTHETIC_HTML_HTM_ENDPOINT_POSITION_ONLY\n'
+          stage=SHA_AFTER
+          sha256sum -c sha256sums >/tmp/sha-after.log 2>&1
+          printf 'DUO_D04_HTML_POSITION stage=SHA_AFTER result=PASS files=17 samples=12\n'
+          SWIFT
