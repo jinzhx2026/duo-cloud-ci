@@ -1,0 +1,107 @@
+name: Duo isolated D04 TXT snapshot import publication
+on:
+  push:
+    branches: [codex/duo-provision-273-ci]
+    paths: ['.github/workflows/duo-isolated-d04-txt-snapshot-import-publication.yml']
+permissions: {}
+jobs:
+  fixture:
+    if: github.repository == 'jinzhx2026/duo-cloud-ci' && github.event_name == 'push' && github.ref == 'refs/heads/codex/duo-provision-273-ci' && !github.event.forced && github.event.before == 'db43511331a0c23e643eeb67840be4085df240ad' && github.event.head_commit.message == 'Duo isolated D04 TXT snapshot import publication'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 9
+    steps:
+      - name: Exact D04 TXT snapshot import publication
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0
+          work=$(mktemp -d)
+          trap 'rm -rf -- "$work"' EXIT
+          git -C "$work" init -q
+          git -C "$work" -c protocol.file.allow=never fetch -q --depth=1 --no-tags https://github.com/jinzhx2026/duo-reader.git c34e8bac6c98ee7ec6698ddfc7f5158df1bb6f32
+          mkdir "$work/fixtures"
+          python3 -I -B - "$work" <<'PY'
+          import sys, subprocess, pathlib, hashlib, json
+          root=pathlib.Path(sys.argv[1])
+          commit='c34e8bac6c98ee7ec6698ddfc7f5158df1bb6f32'
+          tree='452e6ff9ce77944d0763bd9562c777e19b355c4b'
+          pins={"DuoReader/CollectionStore.swift":"523db497f38d35e92b6376ee8553f51204928efb","DuoReader/ImportedBook.swift":"e757f01a711ec3d12bb3e1ad4411a9ee1a22af7d","DuoReader/CollectionPassages.swift":"18d0699a9d19f9b68dda86db44da8f3f61a3d088","DuoReader/PersonalShelf.swift":"ad378abbd5e015fba5a144a9e52a29a7a9bcb516","DuoReaderUITests/DrawerTests.swift":"739066e8a3a7b407e0413a6109191bc7447b6737","ci/d09-stock-txt-decoder-review/StockTXTExcerpt.swift":"fe436d7aee5657fc29cfc01273c98fc8d8312e37","ci/d09-stock-txt-decoder-review/extract_and_check.py":"07ad7356771c9ca96fedeb591390f74def970390","ci/f02-same-byte-snapshot-draft/README.md":"689808423a714ab0d47f8fd35197e24818cfe78b","ci/e02-bundled-envelope-fixture-draft/BundledFixtureEnvelope.swift":"55882ff55eadfaa68068f2fbe6fbdc4b662820e6","ci/e02-bundled-no-replace-publication-draft/IsolatedNoReplaceFile.swift":"66e5dd17b433338b7ceda090d4ea10a69c770f3c","ci/d04-strict-admission-rejection-draft/StrictPickerFixtureBridge.swift":"d5f6c9d53a78b3f0aecb2a135f1177d182d046c2","ci/d04-bare-wire-foundation-draft/BareCollectionWireChecks.swift":"bab39f423900ba1f717f495b598f8b85bb829fe5","ci/d04-txt-snapshot-import-publication-draft/D04FixtureImportTransaction.swift":"1a376dc8d90ca1b96aef4d93c2a02f59fe20e447","ci/d04-txt-snapshot-import-publication-draft/D04FixtureImportChecks.swift":"06d0d843611442b12168f65ece4a784afc5def0b","ci/d04-txt-snapshot-import-publication-draft/recipe.json":"6bbf425b40597abb5c8e9c85296aec7cbb1a944d","ci/d04-txt-snapshot-import-publication-draft/README.md":"a654214223d1ca70b5e49e30fa1afb003e5f7986"}
+          selection=["ci/d04-txt-snapshot-import-publication-draft/D04FixtureImportTransaction.swift","ci/d04-txt-snapshot-import-publication-draft/D04FixtureImportChecks.swift","ci/d09-stock-txt-decoder-review/StockTXTExcerpt.swift"]
+          def git(*args):
+              return subprocess.check_output(['git','-C',str(root),*args], stderr=subprocess.DEVNULL)
+          def blob(raw):
+              return hashlib.sha1(b'blob '+str(len(raw)).encode()+b'\0'+raw).hexdigest()
+          assert git('rev-parse','FETCH_HEAD').strip()==commit.encode()
+          assert git('rev-parse',commit+'^{tree}').strip()==tree.encode()
+          seen={}
+          for entry in git('ls-tree','-r','-z',commit).split(b'\0'):
+              if not entry: continue
+              info,name=entry.split(b'\t',1)
+              mode,typ,sha=info.split()
+              seen[name.decode()]=(mode,typ,sha.decode())
+          assert len(pins)==16
+          for name,sha in pins.items():
+              assert seen[name][1:]==(b'blob',sha) and seen[name][0] in (b'100644',b'100755')
+              raw=git('show',commit+':'+name)
+              assert blob(raw)==sha
+              if name in selection:
+                  assert len(raw) <= 1048576
+                  (root/'fixtures'/pathlib.Path(name).name).write_bytes(raw)
+          assert len(selection)==3 and len({pathlib.Path(k).name for k in selection})==3
+          spec=json.loads(git('show',commit+':ci/d04-txt-snapshot-import-publication-draft/recipe.json'))
+          stock=git('show',commit+':DuoReader/ImportedBook.swift').decode()
+          anchor=stock.index('    private static func parse(')
+          begin=stock.index('        } else {\n            guard size <= 8 << 20 else { throw Failure.tooLarge }\n            let data = try snapshot ?? Data(contentsOf: url)',anchor)
+          finish=stock.index('        var paragraphs = [String]()',begin)
+          decoder=stock[stock.index('\n',begin)+1:stock.rindex('        }\n',begin,finish)]
+          paragraph=stock[finish:stock.index('        return ImportedBook(',finish)]
+          cap='        guard size <= 128 << 20 else { throw Failure.tooLarge }\n'
+          fl='    enum Failure: Error { case invalid, tooLarge, empty }\n'
+          assert cap in stock[anchor:begin] and stock.count(fl)==1
+          rebuilt=('import Foundation\n// Verbatim stock TXT branch and paragraph gate within a fixture wrapper.\n// Not whole ImportedBook, CollectionStore, URI access or app acceptance.\nenum StockTXTExcerpt {\n'+fl+'    static func read(_ url: URL, snapshot: Data?) throws -> [String] {\n        let size = try snapshot?.count ?? url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? Int.max\n        var blocks = [String]()\n'+cap+decoder+paragraph+'        return paragraphs\n    }\n}\n').encode()
+          assert blob(rebuilt)=='fe436d7aee5657fc29cfc01273c98fc8d8312e37' and rebuilt==(root/'fixtures'/'StockTXTExcerpt.swift').read_bytes()
+          sha=spec['sha_recipe']
+          donor=git('show',commit+':'+sha['donor']).decode()
+          assert donor.count(sha['start'])==1 and donor.count(sha['end'])==1
+          method=donor[donor.index(sha['start']):donor.index(sha['end'])]
+          assert blob(method.encode())==sha['method_blob']
+          generated=(sha['prefix']+method+sha['suffix']).encode()
+          assert blob(generated)=='ee1785376dfcbb67d1c1d9bf39a41fac3d1f08f7'
+          assert spec['selected'][3]['blob']=='ee1785376dfcbb67d1c1d9bf39a41fac3d1f08f7'
+          (root/'fixtures'/'D04FixtureSHA.swift').write_bytes(generated)
+          assert len(list((root/'fixtures').iterdir()))==4
+          print('PIN_OK total=16 selected=4 exact_stock_decoder=1 exact_sha_method=1')
+          PY
+          docker pull docker.io/library/swift@sha256:dea1cda968f50709f8a40d68efc84248c2402a12ec03bf2b0ca76cbafc939a39 >/dev/null
+          timeout 210s docker run --rm --network=none --read-only --cap-drop=ALL --security-opt=no-new-privileges --user "$(id -u):$(id -g)" --tmpfs /tmp:rw,nosuid,nodev,exec,size=512m --mount "type=bind,source=$work/fixtures,target=/fixtures,readonly" --workdir /fixtures docker.io/library/swift@sha256:dea1cda968f50709f8a40d68efc84248c2402a12ec03bf2b0ca76cbafc939a39 /bin/bash -ceu '
+            umask 077
+            private_home=$(mktemp -d /tmp/d04home.XXXXXX)
+            chmod 700 "$private_home"
+            export HOME="$private_home" XDG_CONFIG_HOME="$private_home/config" TMPDIR=/tmp
+            swiftc --version >/tmp/version
+            grep -q "Swift version 6.4.3" /tmp/version
+            echo SWIFT_VERSION_OK
+            if timeout 110s swiftc -swift-version 5 -parse-as-library -module-cache-path /tmp/module-cache D04FixtureImportTransaction.swift D04FixtureImportChecks.swift StockTXTExcerpt.swift D04FixtureSHA.swift -o /tmp/fixture >/tmp/compile.out 2>/tmp/compile.err; then
+              echo COMPILE_OK
+            else
+              rc=$?
+              echo "COMPILE_FAIL rc=$rc"
+              grep -E "^(D04FixtureImportTransaction|D04FixtureImportChecks|StockTXTExcerpt|D04FixtureSHA)\\.swift:[0-9]+:[0-9]+: error:" /tmp/compile.err | cut -d: -f1-3 | sort -u | head -n 16 || true
+              exit "$rc"
+            fi
+            ulimit -c 0
+            set +e
+            timeout 45s /tmp/fixture >/tmp/fixture.out 2>/tmp/fixture.err
+            rc=$?
+            set -e
+            if [ "$rc" != 0 ]; then
+              grep -Ex "D04_IMPORT_FIXTURE_STAGE (positive|changedBytes|sameBytes|shortRead|collision|membership|symlink|complete)|D04_IMPORT_FIXTURE_FAIL code=(fresh|stat|parse|nested|ack|readback|members|oneUse|replace|differentInode|snapshot|replacement|sameRename|sameInode|truncate|shortAccepted|shortClass|short|collision|collisionBytes|collisionMembers|collisionReopen|membership|newMembership|symlinkSetup|symlinkAccepted|symlinkClass|symlink)" /tmp/fixture.out | head -n 9 || true
+              echo "FIXTURE_FAIL rc=$rc"
+              exit "$rc"
+            fi
+            { printf "D04_IMPORT_FIXTURE_STAGE %s\\n" positive changedBytes sameBytes shortRead collision membership symlink complete; printf "%s\\n" D04_TXT_SNAPSHOT_IMPORT_PUBLICATION_FIXTURE_OK; } >/tmp/expected
+            cmp -s /tmp/expected /tmp/fixture.out
+            test ! -s /tmp/fixture.err
+            cat /tmp/expected
+          '
