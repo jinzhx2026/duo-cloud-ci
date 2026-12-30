@@ -1,0 +1,90 @@
+name: Duo isolated abstract audio session owner
+on:
+  push:
+    branches: [codex/duo-provision-273-ci]
+    paths: [.github/workflows/duo-isolated-abstract-audio-session-owner.yml]
+permissions: {}
+concurrency:
+  group: duo-isolated-abstract-audio-session-owner
+  cancel-in-progress: false
+jobs:
+  abstract-session-owner:
+    if: >-
+      github.repository == 'jinzhx2026/duo-cloud-ci' && github.event.repository.private == false &&
+      github.ref == 'refs/heads/codex/duo-provision-273-ci' && github.run_attempt == '1' &&
+      github.event.created == false && github.event.deleted == false && github.event.forced == false &&
+      github.event.before == 'f0e99f51590c98bcd6bc67dd6b76c5e01aca978f' && github.event.head_commit.message == 'Run isolated abstract audio session owner'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Verify exact dormant abstract session ownership fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          unset GH_TOKEN GITHUB_TOKEN || :
+          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+          t=$(mktemp -d)
+          stage=FETCH
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_AUDIO_OWNER stage=%s result=FAIL\n" "$stage"; fi; rm -rf -- "$t"; exit "$rc"' EXIT
+          cd "$t"
+          test "$(uname -m)" = x86_64
+          git init -q source
+          timeout 100s git -C source -c credential.helper= fetch -q --no-tags --depth=1 https://github.com/jinzhx2026/duo-reader.git 121d0f6ba483d0e69c00bb0f9aba02891ddc0e5e >fetch.log 2>&1
+          mkdir fixtures
+          stage=PIN
+          timeout 25s python3 -I -B - >pin.log 2>&1 <<'PY'
+          from pathlib import Path
+          import hashlib,subprocess,json
+          commit='121d0f6ba483d0e69c00bb0f9aba02891ddc0e5e'
+          def git(*a):
+              return subprocess.check_output(['git','--no-replace-objects','-C','source',*a],timeout=10)
+          def blob(b):
+              return hashlib.sha1(b'blob '+str(len(b)).encode()+b'\0'+b).hexdigest()
+          assert git('rev-parse',commit+'^{commit}').decode().strip()==commit
+          def get(p,h):
+              assert git('ls-tree',commit,'--',p).startswith(b'100644 blob '+h.encode()+b'\t')
+              b=git('show',commit+':'+p)
+              assert blob(b)==h
+              return b
+          base='ci/c-audio-session-ownership-model-draft/'
+          m=json.loads(get(base+'manifest.json','1a6b33989c5ff4e6f9875ccf101c2613cff84ad5'))
+          get(base+'README.md','561a69618842bd7330c1cf1bdeb70069fb33f377')
+          assert m['base']=='3cdac9807ef349d66e68bfef70daa6215d9adc20'
+          assert m['scope']=='DORMANT_SINGLE_SESSION_ABSTRACT_OWNER_ONLY; no actual audio, playback, callback, activation/deactivation, workflow, compilation or execution'
+          pins={'ci/c-shared-stop-current-rebind-draft/GLOBAL_AUDIO_SESSION_OWNERSHIP.review.md':'304ddde28aaa07c82196c2c36e2eb395de7704b1','DuoReader/ReadingLamp.swift':'015de513341eae3f961145cc8839bcb8fd7eee27','DuoReader/StudioPlayer.swift':'5eaeca5a2ca0a55179a7035f705b8bafbb2b3f73','DuoReader/LampSettings.swift':'07c6a8a544dc6f88f1c625424c53848a4f078c66','ci/c-shared-stop-current-rebind-draft/recipe.json':'7be0b663b4c98b309c526c79e9dc7cc6e6398013','ci/c-audio-intent-joint-draft/recipe.json':'ea3792e31c63f671125352409f5394d8b7fd3e83'}
+          assert m['pins']==pins and len(pins)==6
+          for q,h in pins.items(): get(q,h)
+          assert m['selectedReadingLamp']=='5c8db8b0604604fff39251348cf78cdc9edd244c'
+          files={base+'AudioSessionOwnershipModel.swift':'56c69d2b7ea384876b1acd9ca31870e96a050a8e',base+'AudioSessionOwnershipModelFixtures.swift':'8af0240b8ae05f508c4f81f00a0737b5c0052ef3'}
+          assert m['files']==files and m['marker']=='DUO_AUDIO_SESSION_OWNERSHIP_ABSTRACT_MODEL_FIXTURE_OK'
+          for q,h in files.items(): (Path('fixtures')/Path(q).name).write_bytes(get(q,h))
+          PY
+          printf 'DUO_AUDIO_OWNER stage=PIN result=PASS context_pins=6 compile_units=2\n'
+          stage=IMAGE
+          image=docker.io/library/swift@sha256:dea1cda968f50709f8a40d68efc84248c2402a12ec03bf2b0ca76cbafc939a39
+          timeout 160s docker pull -q "$image" >image.log 2>&1
+          stage=ISOLATED
+          timeout 260s docker run --rm -i --pull=never --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges --user "$(id -u):$(id -g)" \
+            --tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777,size=512m \
+            --mount "type=bind,src=$PWD/fixtures,dst=/fixtures,readonly" --workdir /fixtures \
+            -e HOME=/tmp -e CLANG_MODULE_CACHE_PATH=/tmp/module-cache "$image" /bin/bash -se <<'SWIFT'
+          set -euo pipefail
+          stage=VERSION
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_AUDIO_OWNER stage=%s result=FAIL\n" "$stage"; fi; exit "$rc"' EXIT
+          test "$(uname -m)" = x86_64
+          swiftc --version > /tmp/toolchain
+          grep -Eq 'Swift version 6\.4\.3([[:space:]]|$)' /tmp/toolchain
+          grep -Eq '^Target: x86_64-.*linux' /tmp/toolchain
+          printf 'DUO_AUDIO_OWNER stage=VERSION swift=6.4.3 platform=linux-x86_64 result=PASS\n'
+          stage=COMPILE
+          timeout 110s swiftc -swift-version 5 -parse-as-library -module-cache-path /tmp/module-cache AudioSessionOwnershipModel.swift AudioSessionOwnershipModelFixtures.swift -o /tmp/fixed-fixture > /tmp/compile.log 2>&1
+          printf 'DUO_AUDIO_OWNER stage=COMPILE result=PASS\n'
+          stage=FIXTURE
+          rc=0
+          timeout 30s /tmp/fixed-fixture > /tmp/output.log 2>&1 || rc=$?
+          test "$rc" -eq 0
+          test "$(cat /tmp/output.log)" = 'DUO_AUDIO_SESSION_OWNERSHIP_ABSTRACT_MODEL_FIXTURE_OK'
+          printf 'DUO_AUDIO_OWNER stage=FIXTURE result=PASS scope=DORMANT_ABSTRACT_AUDIO_SESSION_OWNERSHIP_MODEL_ONLY\n'
+          SWIFT
