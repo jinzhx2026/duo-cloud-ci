@@ -1,0 +1,169 @@
+name: Duo isolated explicit new bundled record creation
+on:
+  push:
+    branches: [codex/duo-provision-273-ci]
+    paths: [.github/workflows/duo-isolated-explicit-new-record-creation.yml]
+permissions: {}
+concurrency:
+  group: duo-isolated-explicit-new-record-creation
+  cancel-in-progress: false
+jobs:
+  explicit-new-record:
+    if: >-
+      github.repository == 'jinzhx2026/duo-cloud-ci' && github.event.repository.private == false &&
+      github.ref == 'refs/heads/codex/duo-provision-273-ci' && github.run_attempt == '1' &&
+      github.event.created == false && github.event.deleted == false && github.event.forced == false &&
+      github.event.before == 'ae257e08babd4065975bf58b75de44dc78c5f49c' && github.event.head_commit.message == 'Run isolated explicit new bundled record creation'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Actual isolated explicit new bundled record creation
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          unset GH_TOKEN GITHUB_TOKEN || :
+          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+          t=$(mktemp -d)
+          stage=FETCH
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_EXPLICIT_NEW_RECORD stage=%s result=FAIL\n" "$stage"; fi; rm -rf -- "$t"; exit "$rc"' EXIT
+          cd "$t"
+          test "$(uname -m)" = x86_64
+          git init -q source
+          timeout 100s git -C source -c credential.helper= fetch -q --no-tags --depth=1 https://github.com/jinzhx2026/duo-reader.git 4acab3db1b9cf671705c8ed351e3cba25f3ef05e >fetch.log 2>&1
+          mkdir fixtures
+          stage=PIN
+          timeout 25s python3 -I -B - >pin.log 2>&1 <<'PY'
+          from pathlib import Path
+          import hashlib,json,subprocess
+          commit='4acab3db1b9cf671705c8ed351e3cba25f3ef05e'
+          def git(*a):
+              return subprocess.check_output(['git','-C','source',*a])
+          def blob(b):
+              return hashlib.sha1(b'blob '+str(len(b)).encode()+b'\0'+b).hexdigest()
+          assert git('rev-parse',commit+'^{commit}').decode().strip()==commit
+          def get(p,h):
+              q=commit+':'+p
+              assert git('rev-parse',q).decode().strip()==h
+              assert git('cat-file','-t',h).strip()==b'blob'
+              b=git('show',q)
+              assert blob(b)==h
+              return b
+          assert git('rev-parse',commit+'^{tree}').decode().strip()=='9256738fc0797342dc68ac8d8fa44d4fa0801190'
+          meta=json.loads(get('ci/e02-explicit-new-record-creation-draft/recipe.json','6faa109da1dae301f70f2470a80aabe32b0122c3'))
+          assert meta['base_commit']=='1e99519d7bb89d685bcfed8c72ab3ebba158feef' and meta['scope']=='DORMANT_EXPLICIT_NEW_RECORD_ISOLATED_CREATION_ONLY' and meta['compile_units']==10
+          assert meta['source_pins']=={"DuoReader/DuoReaderApp.swift":"016e75ab3f5888f3d121016eb8859f39d3468cd2","DuoReader/ReadingRecord.swift":"fd912b6e91bb853492c786a1d42407eb2593cd69","DuoReader/ReaderScreen.swift":"407216f2160bffe7c68f966f095d2d1c977b1992","DuoReader/ShelfView.swift":"e6eb00a5ad3e8abbb90fa9c5a191d0fcf3ec5284","DuoReader/LibraryView.swift":"73ee907b5a7f391022f3b0da3a3c312057e6f882","DuoReader/LibraryTexts.swift":"a23da62f5e8fdc6b1e89899b8347fa7d6cf6dcd4","DuoReader/ReadingWindow.swift":"df8464470469fd4fa812c326450d657ce5c6f25c","DuoReader/ReaderLayout.swift":"4672ad29ff316274d0978520928bb2db875239a4","ci/e01-record-json-admission-draft/StrictReadingRecordJSON.swift":"823f079f91d48458a276ccab197221f6b0c016b8","ci/e02-bundled-envelope-fixture-draft/BundledFixtureEnvelope.swift":"55882ff55eadfaa68068f2fbe6fbdc4b662820e6","ci/e02-bundled-envelope-fixture-draft/SOURCE_PINS.review.json":"163b21b44f3bc495b5cb6c54a41412ac63dd88f3","ci/e02-bundled-no-replace-publication-draft/IsolatedNoReplaceFile.swift":"66e5dd17b433338b7ceda090d4ea10a69c770f3c","ci/e02-bundled-no-replace-publication-draft/SOURCE_PINS.review.json":"56da5bb87586f282cb1efdae1f65543cf5f450ac","ci/e02-bundled-file-process-receipt-draft/MIGRATION_BOUNDARY.review.md":"a49dac981ce4c2bd150a0401f23ee80e0df4c648","project.yml":"47d92dcd7ac9ba7f3fd97ba1743bf7adc9cdec94","ci/e02-stock-legacy-persistent-domain-admission-draft/BundledLegacyPersistentDomainAdmission.swift":"7bc751415514db746a6c30e200c3a213d9153939","ci/e02-stock-legacy-persistent-domain-admission-draft/BundledLegacyPersistentDomainAdmissionFixture.swift":"8d51a6acdfd0d1eccdeaa70bff3d5673969ad7c3","ci/e02-stock-legacy-persistent-domain-admission-draft/README.md":"7925b412751449220f1435f31b196a600438e5a0","ci/e02-stock-legacy-persistent-domain-admission-draft/recipe.json":"55879e477a8ab55ced1a47746264b9ee02ecce46"} and len(meta['source_pins'])==19
+          for q,h in meta['source_pins'].items(): get(q,h)
+          assert meta['compile_inputs']=={"DuoReader/ReadingWindow.swift":"df8464470469fd4fa812c326450d657ce5c6f25c","DuoReader/ReaderLayout.swift":"4672ad29ff316274d0978520928bb2db875239a4","DuoReader/ReadingRecord.swift":"fd912b6e91bb853492c786a1d42407eb2593cd69","DuoReader/LibraryTexts.swift":"a23da62f5e8fdc6b1e89899b8347fa7d6cf6dcd4","ci/e01-record-json-admission-draft/StrictReadingRecordJSON.swift":"823f079f91d48458a276ccab197221f6b0c016b8","ci/e02-stock-legacy-persistent-domain-admission-draft/BundledLegacyPersistentDomainAdmission.swift":"7bc751415514db746a6c30e200c3a213d9153939","ci/e02-bundled-envelope-fixture-draft/BundledFixtureEnvelope.swift":"55882ff55eadfaa68068f2fbe6fbdc4b662820e6"} and len(meta['compile_inputs'])==7
+          get('ci/e02-explicit-new-record-creation-draft/README.md','4d41f191ce724bf5bf318c102b86a2f4b4eca857')
+          for q,h in meta['compile_inputs'].items():
+              b=get(q,h)
+              target=Path('fixtures')/Path(q).name
+              assert not target.exists()
+              target.write_bytes(b)
+          helper=meta['derived_no_replace']
+          assert helper=={"path":"ci/e02-bundled-no-replace-publication-draft/IsolatedNoReplaceFile.swift","input_sha":"66e5dd17b433338b7ceda090d4ea10a69c770f3c","output_sha":"4c74a61d65d244bbfb5826c857b50f42617c3d17","edits":[{"before":"    enum Member: String { case legacy = \"legacy.fixture\", backup = \"legacy.backup\", envelope = \"migration.envelope\" }","after":"    enum Member: String { case creationOrigin = \"creation.origin\", creationRecord = \"creation.record\" }"}]}
+          original=get(helper['path'],helper['input_sha'])
+          after=original
+          for e in helper['edits']:
+              a,z=e['before'].encode(),e['after'].encode()
+              assert a and z and after.count(a)==1
+              after=after.replace(a,z,1)
+          assert blob(after)==helper['output_sha']
+          inverse=after
+          for e in reversed(helper['edits']):
+              a,z=e['before'].encode(),e['after'].encode()
+              assert inverse.count(z)==1
+              inverse=inverse.replace(z,a,1)
+          assert inverse==original
+          (Path('fixtures')/'IsolatedNoReplaceFile.swift').write_bytes(after)
+          for name in ['adapter','fixture']:
+              x=meta[name]; target=Path('fixtures')/Path(x['path']).name
+              assert not target.exists()
+              target.write_bytes(get(x['path'],x['sha']))
+          assert len(list(Path('fixtures').iterdir()))==10
+          PY
+          printf 'DUO_EXPLICIT_NEW_RECORD stage=PIN result=PASS compile_units=10 source_pins=19 stock_unmodified=YES creation_member_only_reverse=1\n'
+          stage=IMAGE
+          image=docker.io/library/swift@sha256:dea1cda968f50709f8a40d68efc84248c2402a12ec03bf2b0ca76cbafc939a39
+          timeout 160s docker pull -q "$image" >image.log 2>&1
+          stage=ISOLATED
+          timeout 230s docker run --rm -i --pull=never --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges --user "$(id -u):$(id -g)" \
+            --tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777,size=512m \
+            --mount "type=bind,src=$PWD/fixtures,dst=/fixtures,readonly" --workdir /fixtures \
+            -e HOME=/tmp -e CLANG_MODULE_CACHE_PATH=/tmp/module-cache "$image" /bin/bash -se <<'SWIFT'
+          set -euo pipefail
+          stage=VERSION
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_EXPLICIT_NEW_RECORD stage=%s result=FAIL\n" "$stage"; fi; exit "$rc"' EXIT
+          test "$(uname -m)" = x86_64
+          swiftc --version > /tmp/toolchain
+          grep -Eq 'Swift version 6\.4\.3([[:space:]]|$)' /tmp/toolchain
+          grep -Eq '^Target: x86_64-.*linux' /tmp/toolchain
+          printf 'DUO_EXPLICIT_NEW_RECORD stage=VERSION swift=6.4.3 platform=linux-x86_64 result=PASS\n'
+          stage=COMPILE
+          rc=0
+          timeout 110s swiftc -swift-version 5 -parse-as-library -module-cache-path /tmp/module-cache ReadingWindow.swift ReaderLayout.swift ReadingRecord.swift LibraryTexts.swift StrictReadingRecordJSON.swift BundledLegacyPersistentDomainAdmission.swift BundledFixtureEnvelope.swift IsolatedNoReplaceFile.swift BundledFixtureExplicitNewRecord.swift BundledFixtureExplicitNewRecordChecks.swift -o /tmp/stock-domain-fixture > /tmp/compile.log 2>&1 || rc=$?
+          if [ "$rc" -ne 0 ]; then
+          count=0
+          while IFS= read -r line; do
+            if [[ "$line" =~ (ReadingWindow|ReaderLayout|ReadingRecord|StrictReadingRecordJSON|LibraryTexts|BundledLegacyPersistentDomainAdmission|BundledFixtureEnvelope|IsolatedNoReplaceFile|BundledFixtureExplicitNewRecord|BundledFixtureExplicitNewRecordChecks)\.swift:([0-9]{1,5}):([0-9]{1,5}):\ error: ]]; then
+              name=${BASH_REMATCH[1]}; row=${BASH_REMATCH[2]}; col=${BASH_REMATCH[3]}
+              category=OTHER
+              case "$line" in
+                *"call to main actor-isolated initializer"*) category=ACTOR_INITIALIZER ;;
+                *"call to main actor-isolated instance method"*) category=ACTOR_METHOD ;;
+                *"main actor-isolated property"*) category=ACTOR_PROPERTY ;;
+                *"actor-isolated"*) category=ACTOR_OTHER ;;
+                *"switch must be exhaustive"*) category=NONEXHAUSTIVE ;;
+                *"cannot convert value of type"*) category=TYPE_CONVERSION ;;
+                *"cannot infer contextual base"*|*"generic parameter"*"could not be inferred"*) category=TYPE_INFERENCE ;;
+                *"has no member"*) category=MISSING_MEMBER ;;
+                *"cannot find"*"in scope"*) category=MISSING_SYMBOL ;;
+                *"inaccessible due to"*) category=ACCESS ;;
+                *"extra argument"*|*"missing argument"*|*"incorrect argument label"*) category=ARGUMENT ;;
+                *"ambiguous"*) category=AMBIGUOUS ;;
+                *"expected"*) category=PARSE_OR_EXPECTATION ;;
+              esac
+              printf 'DUO_EXPLICIT_NEW_RECORD file=%s.swift line=%s col=%s category=%s\n' "$name" "$row" "$col" "$category"
+              count=$((count+1))
+              if [ "$count" -ge 16 ]; then break; fi
+            fi
+          done < /tmp/compile.log
+          if [ "$count" -eq 0 ]; then printf 'DUO_EXPLICIT_NEW_RECORD category=GLOBAL_OR_UNCLASSIFIED\n'; fi
+          printf 'DUO_EXPLICIT_NEW_RECORD stage=COMPILE result=FAIL rc=%s count=%s scope=COMPILE_ONLY_NO_FIXTURE\n' "$rc" "$count"
+          exit "$rc"
+          fi
+          printf 'DUO_EXPLICIT_NEW_RECORD stage=COMPILE result=PASS\n'
+          stage=PRIVATE_HOME
+          umask 077
+          ulimit -c 0
+          ulimit -f 1024
+          export HOME=$(mktemp -d /tmp/duo-stock-home.XXXXXX)
+          test "$(stat -c %a "$HOME")" = 700
+          test "$(stat -c %u "$HOME")" = "$(id -u)"
+          export XDG_CONFIG_HOME="$HOME/.config"
+          mkdir -m 700 "$XDG_CONFIG_HOME"
+          dirs=()
+          for t in 1 2 3 4 5; do
+            d=$(mktemp -d /tmp/duo-record-file.XXXXXX)
+            dirs+=("$d")
+          done
+          test "${#dirs[@]}" -eq 5
+          stage=FIXTURE
+          rc=0
+          timeout 90s /tmp/stock-domain-fixture "${dirs[@]}" > /tmp/domain.out 2> /tmp/domain.err || rc=$?
+          if [ "$rc" -ne 0 ]; then
+            if [[ "$(cat /tmp/domain.out)" =~ ^E02_EXPLICIT_NEW_RECORD_FAILURE\ code=(args|suite|registration|noAuto|cancel|oneUse|prepare|commit|reopen|legacy|race|orphan|unknown|cancelOrphan)$ ]]; then
+              printf 'DUO_EXPLICIT_NEW_RECORD fixture_exit=%s code=%s\n' "$rc" "${BASH_REMATCH[1]}"
+            else
+              printf 'DUO_EXPLICIT_NEW_RECORD fixture_exit=%s\n' "$rc"
+            fi
+            exit "$rc"
+          fi
+          test ! -s /tmp/domain.err
+          expected=E02_EXPLICIT_NEW_RECORD_ISOLATED_CREATION_ONLY_OK
+          test "$(cat /tmp/domain.out)" = "$expected"
+          test "$(wc -c < /tmp/domain.out)" -eq "$((${#expected}+1))"
+          printf 'DUO_EXPLICIT_NEW_RECORD stage=FIXTURE result=PASS scope=EXPLICIT_NEW_RECORD_REAL_ISOLATED_ORIGIN_ONLY\n'
+          SWIFT
