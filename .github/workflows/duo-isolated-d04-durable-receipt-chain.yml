@@ -1,0 +1,105 @@
+name: Duo isolated D04 durable receipt ancestry
+on:
+  push:
+    branches: [codex/duo-provision-273-ci]
+    paths: [.github/workflows/duo-isolated-d04-durable-receipt-chain.yml]
+permissions: {}
+concurrency:
+  group: duo-isolated-d04-durable-receipt-chain
+  cancel-in-progress: false
+jobs:
+  receipt-ancestry:
+    if: >-
+      github.repository == 'jinzhx2026/duo-cloud-ci' && github.event.repository.private == false &&
+      github.ref == 'refs/heads/codex/duo-provision-273-ci' && github.run_attempt == '1' &&
+      github.event.created == false && github.event.deleted == false && github.event.forced == false &&
+      github.event.before == '881f71b459b1b738797637428462aac803bffdab' && github.event.head_commit.message == 'Run isolated D04 durable receipt ancestry'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Verify exact source and run isolated durable receipt witnesses
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          unset GH_TOKEN GITHUB_TOKEN || :
+          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+          t=$(mktemp -d /tmp/duo-d04-receipt-ci.XXXXXX)
+          stage=FETCH
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "D04_RECEIPT_CI stage=%s result=HOLD\n" "$stage"; fi; rm -rf -- "$t"; exit "$rc"' EXIT
+          cd "$t"
+          test "$(uname -m)" = x86_64
+          git init -q source
+          timeout 100s git -C source -c credential.helper= fetch -q --no-tags --depth=1 https://github.com/jinzhx2026/duo-reader.git c54406d95c387c9f70907e6d2ec36c17a35050f5 >fetch.log 2>&1
+          mkdir -m700 fixtures docker-config
+          export DOCKER_CONFIG="$t/docker-config"
+          stage=PIN
+          timeout 30s env -i PATH=/usr/bin:/bin LC_ALL=C python3 -I -B - >pin.log 2>&1 <<'PY'
+          from pathlib import Path
+          import subprocess,hashlib,json
+          c='c54406d95c387c9f70907e6d2ec36c17a35050f5'
+          def git(*a):return subprocess.check_output(['git','--no-replace-objects','-C','source',*a],timeout=10)
+          def blob(b):return hashlib.sha1(b'blob '+str(len(b)).encode()+b'\0'+b).hexdigest()
+          def sha(b):return hashlib.sha256(b).hexdigest()
+          assert git('rev-parse',c+'^{commit}').decode().strip()==c
+          assert git('rev-parse',c+'^{tree}').decode().strip()=='96eb512a75a3dde384c9403db95abc32eda9ee96'
+          pins={"DuoReader/CollectionStore.swift":"523db497f38d35e92b6376ee8553f51204928efb","DuoReader/PersonalShelf.swift":"ad378abbd5e015fba5a144a9e52a29a7a9bcb516","Config/Inbox.swift":"0e6f368320920423655ba791a42f6beeea5a2253","ci/d04-held-catalog-lease-receipt-draft/recipe.json":"b9fb8aa11180f915ac6e4711ba85a65cea5730fe","ci/d04-held-catalog-lease-receipt-draft/README.md":"8d803bc678d82ba1a9de96ec02b130ecca18ffc1","ci/d04-held-txt-ingress-join-draft/recipe.json":"844d8796b9576d74b47a948ad8061599999c6c69","ci/d04-txt-snapshot-import-publication-draft/D04FixtureImportTransaction.swift":"1a376dc8d90ca1b96aef4d93c2a02f59fe20e447","ci/d04-txt-snapshot-import-publication-draft/recipe.json":"6bbf425b40597abb5c8e9c85296aec7cbb1a944d","ci/d04-local-stage-release-draft/recipe.json":"80809b360f8f33cd3fb802b981e0907915df7f4c","ci/d04-local-stage-release-fault-draft/recipe.json":"5a092accefc94a42815ef6af2d8851bc0ab9655c","ci/d04-stock-wire-fd-lifecycle-draft/lifecycle.py":"c4b247018d54657a5a0b46fb22e88b3a22eab5b0","ci/d04-canonical-bare-index-preflight-draft/preflight.py":"14908803dcd581e4c9195894ac6f21c4dc0ddd12","ci/d04-bare-index-genesis-draft/genesis.py":"23d1ae86fcdc2f8e70acb4b19619cc344998b277","ci/d04-bare-index-replace-draft/replace.py":"86fd07adf30132ed386eca31cc1aa533cc7e92f2","ci/d04-durable-receipt-chain-draft/receipt.py":"a46632dede3a8fc0a562a4115871e8c8709a018d","ci/d04-durable-receipt-chain-draft/v1_receipt_inode_witness.py":"f196323adc5ec328a602fc52781c6b6e86554ffc","ci/d04-durable-receipt-chain-draft/recipe.json":"891e68ae842cd3f4c41f8c92242450cfbaefb840","ci/d04-durable-receipt-chain-draft/README.md":"9cf56573e10cd67bbab863fa6e7e0ba738e226c2"}
+          assert len(pins)==18
+          selected={}
+          for q,h in pins.items():
+              s=c+':'+q
+              assert git('rev-parse',s).decode().strip()==h and git('cat-file','-t',h).strip()==b'blob'
+              b=git('show',s);assert blob(b)==h
+              selected[q]=b
+          d='ci/d04-durable-receipt-chain-draft/'
+          recipe=json.loads(selected[d+'recipe.json'])
+          assert recipe['pins']=={q:h for q,h in pins.items() if not q.startswith(d)}
+          v2=selected[d+'receipt.py'];w=selected[d+'v1_receipt_inode_witness.py']
+          assert blob(v2)==recipe['selected']['git_blob']=='a46632dede3a8fc0a562a4115871e8c8709a018d' and sha(v2)==recipe['selected']['sha256']=='c979ba73c7c4d95c169d1457f929dc4dd65ab5860e0af911f95e7875ddedfc16'
+          assert blob(w)==recipe['witness']['git_blob']=='f196323adc5ec328a602fc52781c6b6e86554ffc' and sha(w)==recipe['witness']['sha256']=='50c953cba3903861fb3439a5f775db01e414c37f09467ff8767e909ab088afd9'
+          donor=selected[recipe['donor']['path']];assert blob(donor)=='14908803dcd581e4c9195894ac6f21c4dc0ddd12'
+          edits=recipe['prior_v1']['forward_edits'];assert len(edits)==17
+          v=v2.decode('ascii')
+          for e in reversed(edits):
+              assert v.count(e['after'])==1
+              v=v.replace(e['after'],e['before'],1)
+          v1=v.encode('ascii')
+          assert blob(v1)==recipe['prior_v1']['git_blob']=='83999a168206896db40c86537d487bd07545df9b' and sha(v1)==recipe['prior_v1']['sha256']=='9f67b2cfb125839f53e62ff0a22d52d6682eeb768ad3d08650560d3940b7b7e5'
+          for e in edits:
+              assert v.count(e['before'])==1
+              v=v.replace(e['before'],e['after'],1)
+          assert v.encode('ascii')==v2
+          for name,b in [('receipt.py',v2),('receipt_v1.py',v1),('v1_receipt_inode_witness.py',w),('preflight.py',donor)]:
+              p=Path('fixtures')/name
+              with p.open('xb') as f:f.write(b)
+          PY
+          printf 'D04_RECEIPT_CI stage=PIN result=PASS pins=18 inverse=17\n'
+          stage=IMAGE
+          image='docker.io/library/python@sha256:c0f2c86bffc717a7b42cb53ff6022ff5f51f25f355ef496fca4b06b316e78fcd'
+          timeout 100s docker pull --platform linux/amd64 "$image" >image.log 2>&1
+          test "$(docker image inspect "$image" -f '{{.Os}} {{.Architecture}}')" = 'linux amd64'
+          docker image inspect "$image" -f '{{range .RepoDigests}}{{println .}}{{end}}' >digest.log
+          grep -Eq '^(docker.io/library/)?python@sha256:c0f2c86bffc717a7b42cb53ff6022ff5f51f25f355ef496fca4b06b316e78fcd$' digest.log
+          printf 'D04_RECEIPT_CI stage=IMAGE result=PASS platform=linux/amd64\n'
+          run_exact() {
+            stage=$1
+            name=$2
+            digest=$3
+            bytes=$4
+            marker=$5
+            (ulimit -c 0; ulimit -f 1024; timeout 120s docker run --rm --pull=never --platform linux/amd64 --network=none --read-only --cap-drop=ALL \
+              --security-opt=no-new-privileges --user "$(id -u):$(id -g)" --pids-limit=64 \
+              --tmpfs /tmp:rw,nosuid,nodev,noexec,mode=1777,size=64m \
+              --mount "type=bind,src=$PWD/fixtures,dst=/fixtures,readonly" --workdir /fixtures \
+              --entrypoint /usr/bin/env "$image" -i PATH=/usr/local/bin:/usr/bin:/bin HOME=/tmp TMPDIR=/tmp LC_ALL=C /usr/local/bin/python3 -I -B "/fixtures/$name") > "$stage.out" 2> "$stage.err"
+            test ! -s "$stage.err"
+            test "$(wc -c < "$stage.out")" -eq "$bytes"
+            test "$(sha256sum "$stage.out" | cut -d' ' -f1)" = "$digest"
+            test "$(tail -n 1 "$stage.out")" = "$marker"
+            printf 'D04_RECEIPT_CI stage=%s result=PASS exact_stdout_sha256=%s\n' "$stage" "$digest"
+            cat "$stage.out"
+          }
+          run_exact V1 receipt_v1.py '95a31fba74d741bde7a4205b9c08a928becc6325c7b819f3ee75311f33310aa1' 1175 'D04_DURABLE_RECEIPT_CHAIN_SYNTHETIC_ONLY_OK CASES=14 PRODUCTION=NOT_TESTED APPLE=NOT_TESTED POWER_LOSS=NOT_TESTED'
+          run_exact OLD_WITNESS v1_receipt_inode_witness.py '6010195b2485547676892689b213ac5f1b8f5e8c162a79fb2213a0c6dc15c5bb' 106 'D04_V1_PREVIOUS_RECEIPT_SAME_BYTES_NEW_INODE_WITNESS V1_RELEASED_OBSERVED DISTINCT_PID=YES UNANCHORED=YES'
+          run_exact V2 receipt.py '9eeb6acf8372280776016b2f8b44a8ce063b874b6e958bc7002d9b3f28df3296' 1424 'D04_DURABLE_RECEIPT_CHAIN_SYNTHETIC_ONLY_OK CASES=17 PRODUCTION=NOT_TESTED APPLE=NOT_TESTED POWER_LOSS=NOT_TESTED'
+          printf 'D04_RECEIPT_CI stage=COMPLETE result=PASS V1=14 WITNESS=1 V2=17 TAIL=HOLD_UNANCHORED PRODUCTION=NOT_TESTED\n'
