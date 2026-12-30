@@ -1,0 +1,114 @@
+name: Duo isolated fixed-page admission
+on:
+  push:
+    branches: [codex/duo-provision-273-ci]
+    paths: [.github/workflows/duo-isolated-fixed-page-admission.yml]
+permissions: {}
+concurrency:
+  group: duo-isolated-fixed-page-admission
+  cancel-in-progress: false
+jobs:
+  fixture:
+    if: >-
+      github.repository == 'jinzhx2026/duo-cloud-ci' && github.event.repository.private == false &&
+      github.ref == 'refs/heads/codex/duo-provision-273-ci' && github.run_attempt == '1' &&
+      github.event.created == false && github.event.deleted == false && github.event.forced == false &&
+      github.event.before == '17cebce0739d1c4798c3354baa779f91ca5eb503' && github.event.head_commit.message == 'Run isolated bundled fixed page admission fixtures'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Reconstruct exact dormant sources and run Foundation fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          unset GH_TOKEN GITHUB_TOKEN || :
+          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+          t=$(mktemp -d)
+          stage=FETCH
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_FIXED stage=%s result=FAIL\n" "$stage"; fi; rm -rf -- "$t"; exit "$rc"' EXIT
+          cd "$t"
+          test "$(uname -m)" = x86_64
+          git init -q source
+          timeout 100s git -C source -c credential.helper= fetch -q --no-tags --depth=1 https://github.com/jinzhx2026/duo-reader.git 2ac6dc36c300371d165679a065a71932dc9494cd >fetch.log 2>&1
+          mkdir fixtures
+          stage=PIN
+          timeout 25s python3 -I -B - >pin.log 2>&1 <<'PY'
+          from pathlib import Path
+          import hashlib,json,subprocess
+          commit='2ac6dc36c300371d165679a065a71932dc9494cd'
+          def git(*a):
+              return subprocess.check_output(['git','-C','source',*a])
+          def blob(b):
+              return hashlib.sha1(b'blob '+str(len(b)).encode()+b'\0'+b).hexdigest()
+          assert git('rev-parse',commit+'^{commit}').decode().strip()==commit
+          def get(p,h):
+              q=commit+':'+p
+              assert git('rev-parse',q).decode().strip()==h
+              assert git('cat-file','-t',h).strip()==b'blob'
+              b=git('show',q)
+              assert blob(b)==h
+              return b
+          def change(b,s):
+              assert blob(b)==s['input_sha']
+              start=b
+              for e in s['edits']:
+                  a,z=e['before'].encode(),e['after'].encode()
+                  assert a and z and b.count(a)==1
+                  b=b.replace(a,z,1)
+              assert blob(b)==s['output_sha']
+              reverse=b
+              for e in reversed(s['edits']):
+                  a,z=e['before'].encode(),e['after'].encode()
+                  assert reverse.count(z)==1
+                  reverse=reverse.replace(z,a,1)
+              assert reverse==start
+              return b
+          rec='DuoReader/ReadingRecord.swift'
+          strict='ci/e01-record-json-admission-draft/StrictReadingRecordJSON.swift'
+          own=json.loads(get('ci/owned-reader-note-typed-draft/recipe.json','ec698d56f6ab064eff8a4d0a4081955183247297'))
+          pdf=json.loads(get('ci/pdf-anchor-lexical-admission-draft/recipe.json','ae5ebce765fce7ca0a000a26a3c5b1a498d9196e'))
+          atl=json.loads(get('ci/e01-strict-atlas-read-draft/recipe.json','88022f17943c08520934dfd1ad731e367964cde0'))
+          pins=json.loads(get('ci/e02-bundled-note-cross-entry-authority-draft/FIXED_PAGE_SOURCE_PINS.review.json','4f05baf3a01675830bb38a1290f99795013495a5'))
+          def selected(r,p):
+              v=[x for x in r['files'] if x['path']==p]
+              assert len(v)==1
+              return v[0]
+          record=change(get(rec,'fd912b6e91bb853492c786a1d42407eb2593cd69'),selected(own,rec))
+          assert pdf['helper']['path']==strict
+          gate=change(change(get(strict,'823f079f91d48458a276ccab197221f6b0c016b8'),pdf['helper']),selected(atl,strict))
+          assert blob(record)==pins['selected']['ReadingRecord']=='de6001158fc53a3df21c48c02a679da86b7518d9'
+          assert blob(gate)==pins['selected']['StrictReadingRecordJSON']=='fd27fa191b0fd95e23f764c434a1985371e16811'
+          items={'ReadingRecord.swift':record,'StrictReadingRecordJSON.swift':gate,
+                 'ReadingWindow.swift':get('DuoReader/ReadingWindow.swift','df8464470469fd4fa812c326450d657ce5c6f25c'),
+                 'ReaderLayout.swift':get('DuoReader/ReaderLayout.swift','4672ad29ff316274d0978520928bb2db875239a4'),
+                 'BundledFixedPageStrictAdmissionFixtures.swift':get('ci/e02-bundled-note-cross-entry-authority-draft/BundledFixedPageStrictAdmissionFixtures.swift','f2f5a56987b9feeb44d697c2d476abfede79046e')}
+          for p,b in items.items():
+              (Path('fixtures')/p).write_bytes(b)
+          PY
+          printf 'DUO_FIXED stage=PIN result=PASS inputs=9 reconstructed=2\n'
+          stage=IMAGE
+          image=docker.io/library/swift@sha256:dea1cda968f50709f8a40d68efc84248c2402a12ec03bf2b0ca76cbafc939a39
+          timeout 160s docker pull -q "$image" >image.log 2>&1
+          stage=ISOLATED
+          timeout 175s docker run --rm -i --pull=never --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges --user "$(id -u):$(id -g)" \
+            --tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777,size=512m \
+            --mount "type=bind,src=$PWD/fixtures,dst=/fixtures,readonly" --workdir /fixtures \
+            -e HOME=/tmp -e CLANG_MODULE_CACHE_PATH=/tmp/module-cache "$image" /bin/bash -se <<'SWIFT'
+          set -euo pipefail
+          stage=VERSION
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_FIXED stage=%s result=FAIL\n" "$stage"; fi; exit "$rc"' EXIT
+          test "$(uname -m)" = x86_64
+          swiftc --version > /tmp/toolchain
+          grep -Eq 'Swift version 6\.4\.3([[:space:]]|$)' /tmp/toolchain
+          grep -Eq '^Target: x86_64-.*linux' /tmp/toolchain
+          printf 'DUO_FIXED stage=VERSION swift=6.4.3 platform=linux-x86_64 result=PASS\n'
+          stage=COMPILE
+          timeout 110s swiftc -swift-version 5 -parse-as-library -module-cache-path /tmp/module-cache ReadingWindow.swift ReaderLayout.swift ReadingRecord.swift StrictReadingRecordJSON.swift BundledFixedPageStrictAdmissionFixtures.swift -o /tmp/fixed-fixture > /tmp/compile.log 2>&1
+          printf 'DUO_FIXED stage=COMPILE result=PASS\n'
+          stage=FIXTURE
+          timeout 25s /tmp/fixed-fixture > /tmp/output.log 2>&1
+          test "$(cat /tmp/output.log)" = E02_FIXED_PAGE_STRICT_ADMISSION_SOURCE_FIXTURE_OK
+          printf 'DUO_FIXED stage=FIXTURE result=PASS scope=FOUNDATION_ONLY\n'
+          SWIFT
