@@ -1,0 +1,182 @@
+name: Duo isolated F05 bundled pair native donor source only
+on:
+  push:
+    branches: [codex/duo-provision-273-ci]
+    paths: [.github/workflows/duo-isolated-f05-bundled-pair-native-donor-source-marker.yml]
+permissions: {}
+concurrency:
+  group: duo-isolated-f05-bundled-pair-native-donor-source
+  cancel-in-progress: false
+jobs:
+  dispatcher:
+    if: >-
+      github.repository == 'jinzhx2026/duo-cloud-ci' && github.event.repository.private == false &&
+      github.ref == 'refs/heads/codex/duo-provision-273-ci' && github.run_attempt == '1' &&
+      github.event.created == false && github.event.deleted == false && github.event.forced == false &&
+      github.event.before == 'dd534aa62e358dcd02639a0c0ec2831cb3d70951' && github.event.head_commit.message == 'Run isolated F05 bundled pair native donor source marker review'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Test exact native donor source only
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          unset GH_TOKEN GITHUB_TOKEN || :
+          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+          t=$(mktemp -d)
+          stage=FETCH
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_F05_NATIVE_DONOR_SOURCE stage=%s result=FAIL\n" "$stage"; fi; rm -rf -- "$t"; exit "$rc"' EXIT
+          cd "$t"
+          test "$(uname -m)" = x86_64
+          git init -q source
+          timeout 100s git -C source -c credential.helper= fetch -q --no-tags --depth=1 https://github.com/jinzhx2026/duo-reader.git 6e4fd7508e33a923ad8d68e8ef06ae5d63376b9b >fetch.log 2>&1
+          mkdir fixtures
+          stage=PIN
+          timeout 25s python3 -I -B - >pin.log 2>&1 <<'PY'
+          from pathlib import Path
+          import hashlib,json,subprocess,re
+          commit='6e4fd7508e33a923ad8d68e8ef06ae5d63376b9b'
+          def git(*a): return subprocess.check_output(['git','-C','source',*a])
+          def blob(b): return hashlib.sha1(b'blob '+str(len(b)).encode()+b'\0'+b).hexdigest()
+          assert git('rev-parse',commit+'^{commit}').decode().strip()==commit
+          assert git('rev-parse',commit+'^{tree}').decode().strip()=='a9eb5b60d2e70d3e058f48784aab02aa662f9270'
+          def get(p,h):
+              q=commit+':'+p
+              assert git('rev-parse',q).decode().strip()==h and git('cat-file','-t',h).strip()==b'blob'
+              b=git('show',q)
+              assert blob(b)==h
+              return b
+          def edits(b,es,post):
+              start=b; pairs=[]
+              for e in es:
+                  a,z=(e['before'],e['after']) if isinstance(e,dict) else e
+                  a,z=a.encode(),z.encode(); pairs.append((a,z))
+                  assert a and z and b.count(a)==1
+                  b=b.replace(a,z,1)
+              assert blob(b)==post
+              rev=b
+              for a,z in reversed(pairs):
+                  assert rev.count(z)==1
+                  rev=rev.replace(z,a,1)
+              assert rev==start
+              return b
+          d='ci/f05-cross-edition-partner-cycle-draft/'
+          r=json.loads(get(d+'recipe.json','6fdcb3d32a73c03742a3cef82e0472bfc1462a49'))
+          get(d+'README.md','191e1297e8b12e46a4afb330008dec365f770826')
+          assert r['scope']=='DORMANT_CROSS_EDITION_PARTNER_ELIGIBILITY_ONLY'
+          assert r['pins']=={"DuoReader/StarAtlas.swift":"80bc6bc0434229547419dde5eba4ec48cd277a3d","ci/e01-final-available-dependency-draft/manifest.json":"105db0468f8abc57fbdf2b27a6072df788eeec96","ci/e05-current-verified-scope-draft/manifest.json":"adcaa096295f960adf41f1c7034dddbfaa34ba5b","ci/e07-final-strict-rebind-draft/recipe.json":"f27b488acb8b2b6b5ec607f4748ea69cfb5f3242","ci/e02-quote-layout-current-rebind-draft/recipe.json":"37db33ce0302fd6816ea8e9f56671a7b995feaa4","ci/e02-sample-original-current-rebind-draft/recipe.json":"4a16b100adde37f6928153a74192bd8cd798512b","ci/e05-scope-caption-draft/scope-caption.patch":"b43eaaeee19b999259880ebe7ea1127aac3ef90f","ci/e01-verified-atlas-read-owner-draft/recipe.json":"27d333f537e724416b06691ca1eb0ef48bdf3344","ci/e01-strict-atlas-read-draft/recipe.json":"88022f17943c08520934dfd1ad731e367964cde0","ci/e01-direct-atlas-note-owner-draft/recipe.json":"427f9a78964dd59792a72fa9361962df37066ae3","ci/e01-strict-topic-fixtures-draft/recipe.json":"239a8e75b4177d0f0d76898cdc0554dfd7ebd732","ci/f05-verified-reload-unavailable-draft/recipe.json":"91c6c207a78a0af40129416e14840a07df0b8428","ci/e01-verified-atlas-graph-adapter-draft/recipe.json":"bcdb27de1e6e9223fd7aebd621ec125584251b53","ci/f05-global-focus-rerank-draft/recipe.json":"d7311789030dfda898dc854c6a1b87e984e4fbe0","DuoReader/KnowledgeMap.swift":"5b6ac368dc28c10bb3920a035b4a8bccd64c520d","DuoReader/LibraryView.swift":"73ee907b5a7f391022f3b0da3a3c312057e6f882","DuoReader/ReaderScreen.swift":"407216f2160bffe7c68f966f095d2d1c977b1992","DuoReader/LibraryTexts.swift":"a23da62f5e8fdc6b1e89899b8347fa7d6cf6dcd4","DuoReader/ReadingRecord.swift":"fd912b6e91bb853492c786a1d42407eb2593cd69","DuoReader/ReadingWindow.swift":"df8464470469fd4fa812c326450d657ce5c6f25c","DuoReader/ReaderLayout.swift":"4672ad29ff316274d0978520928bb2db875239a4"}
+          assert len(r['pins'])==21
+          raw={p:get(p,h) for p,h in r['pins'].items()}
+          p='DuoReader/KnowledgeMap.swift'; a='DuoReader/StarAtlas.swift'
+          map0=raw[p]; at0=raw[a]
+          m=map0
+          st=r['priorMapStages']; assert len(st)==3
+          ga=json.loads(raw[st[0]['recipe']])
+          e=next(x for x in ga['files'] if x['path']==p)
+          assert e['input_sha']==blob(m) and e['output_sha']==st[0]['output']=='2e8e2b51ccbe71b34ee4a0d6758a6e703318fba0'
+          m=edits(m,e['edits'],e['output_sha'])
+          f=json.loads(raw[st[1]['recipe']])['sources'][p]
+          assert f['stock']==blob(map0)=='5b6ac368dc28c10bb3920a035b4a8bccd64c520d' and f['post']=='97967f78ba607160d5ef79881e1020c2765da926'
+          edits(map0,f['edits'],f['post'])
+          assert blob(m)=='2e8e2b51ccbe71b34ee4a0d6758a6e703318fba0' and st[1]['output']=='1c5ac213906a6361328b40e07a722665d2138ac1'
+          m=edits(m,f['edits'],st[1]['output'])
+          e=next(x for x in json.loads(raw[st[2]['recipe']])['files'] if x['path']==p)
+          assert e['input_sha']==blob(m) and e['output_sha']==st[2]['output']=='f469228bc3c89c33713e5640d4fc068603c65de2'
+          m=edits(m,e['edits'],e['output_sha'])
+          pr=r['priorAtlas']
+          assert pr=={'recipe':'ci/f05-verified-reload-unavailable-draft/recipe.json','sha':'91c6c207a78a0af40129416e14840a07df0b8428','output':'fca0004ea233873e2e68edda3aaa9071c8ae6b0f','edits':77}
+          q=json.loads(raw[pr['recipe']]); atlas=at0; count=0
+          manifest=json.loads(raw[q['manifest']])
+          for op in manifest['plans'][a]['ops']:
+              es=json.loads(raw[op['recipe']])
+              for k in op['ptr']: es=es[k]
+              if 'slice' in op: es=es[slice(*op['slice'])]
+              atlas=edits(atlas,es,op['sha']);count+=len(es)
+          for path in q['follow']:
+              e=next(x for x in json.loads(raw[path])['files'] if x['path']==a)
+              assert blob(atlas)==e['input_sha']
+              atlas=edits(atlas,e['edits'],e['output_sha']);count+=len(e['edits'])
+          scope=json.loads(raw[q['scopeManifest']]);assert blob(atlas)==scope['before_scope'][a]
+          side=raw[q['scope']].decode('utf-8').split('diff --git a/'+a+' b/'+a);assert len(side)==2
+          es=[]
+          for h in re.split(r'^@@[^\n]*\n',side[1],flags=re.M)[1:]:
+              es.append((''.join(l[1:]+'\n' for l in h.split('\n') if l[:1] in (' ','-')),
+                         ''.join(l[1:]+'\n' for l in h.split('\n') if l[:1] in (' ','+'))))
+          assert len(es)==scope['scope_hunks'][a]
+          atlas=edits(atlas,es,scope['after_scope'][a]);count+=len(es)
+          assert blob(atlas)==q['input']
+          atlas=edits(atlas,[(q['before'],q['after'])],q['output']);count+=1
+          assert count==77 and blob(atlas)==pr['output']
+          for variant,mb,ab in [('selected',m,atlas),('stockAlternative',map0,at0)]:
+              v=r[variant]
+              assert blob(mb)==v['map']['input'] and blob(ab)==v['atlas']['input']
+              assert len(v['map']['edits'])==1 and len(v['atlas']['edits'])==5
+              mm=edits(mb,v['map']['edits'],v['map']['output'])
+              aa=edits(ab,v['atlas']['edits'],v['atlas']['output'])
+              if variant=='selected':
+                  assert blob(mm)=='776e08205f4870ba5ed69aded3c5771cd317c51b' and blob(aa)=='0cd1d5438fbc8791b2a6e03cd9e2c60c43ead9ea'
+                  selectedMap=mm
+                  selectedAtlas=aa
+              else:
+                  assert blob(mm)=='0ea255cfcc5686a9bbf5ee1f04239d11d2256957' and blob(aa)=='430b88415692df3b6bc23912d3923d6abed3fb9d'
+              for ident in ('pair-sources','change-source','end-pair','atlas-card','atlas-next','topic-index','atlas-focus-back'):
+                  assert ab.count(('"'+ident+'"').encode())==aa.count(('"'+ident+'"').encode())
+          units={'KnowledgeMap.swift':selectedMap}
+          for name in ('ReadingWindow','ReaderLayout','ReadingRecord','LibraryTexts'):
+              units[name+'.swift']=raw['DuoReader/'+name+'.swift']
+          assert {k.removesuffix('.swift'):blob(v) for k,v in units.items()}==r['compileSources']
+          d2='ci/f05-admitted-pair-display-draft/'
+          q2=json.loads(get(d2+'recipe.json','751d2a344660a210db688e185191a379dc512049'))
+          get(d2+'README.md','20646ae7bffbbcb3911cb1a00f2d3e78d17950b1')
+          assert q2['scope']=='DORMANT_F05_SELECTED_ADMITTED_PAIR_DISPLAY_ONLY'
+          assert q2['pins']==dict(r['pins'],**{d+'recipe.json':'6fdcb3d32a73c03742a3cef82e0472bfc1462a49',d+'INVALID_PAIR_DISPLAY.review.md':'f48bdce86bac48ef1df06282c256968363901394'})
+          assert len(q2['pins'])==23
+          for path,h in q2['pins'].items(): get(path,h)
+          assert q2['input_sha']==blob(selectedAtlas)=='0cd1d5438fbc8791b2a6e03cd9e2c60c43ead9ea'
+          assert q2['output_sha']=='e2b0921905175afd6494fdafc1edb987a73c83c6' and len(q2['edits'])==6
+          final=edits(selectedAtlas,q2['edits'],q2['output_sha'])
+          assert q2['compileSources']==r['compileSources']
+          assert q2['selectors']==['atlas-focus-back','end-pair','pair-sources','change-source','atlas-card','atlas-next','topic-index']
+          for ident in q2['selectors']:
+              tag=('"'+ident+'"').encode()
+              assert selectedAtlas.count(tag)==final.count(tag)
+          d3='ci/f05-bundled-pair-native-draft/'
+          n=json.loads(get(d3+'manifest.json','8b89dc60a385389078e6d6adf31ac1c386bbca0c'))
+          get(d3+'README.md','4131e53053244a88f7b598502a529c7b35d56871')
+          assert n['scope']=='DORMANT_NATIVE_F05_REAL_BUNDLED_CROSS_BOOK_PAIR_ONLY_HOLD'
+          assert len(n['pins'])==37 and all(n['pins'][p]==h for p,h in q2['pins'].items())
+          src={p:get(p,h) for p,h in n['pins'].items()}
+          assert n['prior']['map']==blob(selectedMap)=='776e08205f4870ba5ed69aded3c5771cd317c51b'
+          assert n['prior']['atlasBeforeDisplay']==blob(selectedAtlas)=='0cd1d5438fbc8791b2a6e03cd9e2c60c43ead9ea'
+          assert n['prior']['atlasAfterDisplay']==blob(final)=='e2b0921905175afd6494fdafc1edb987a73c83c6'
+          donor=n['donor']
+          assert donor['path']==d3+'F05BundledPairNativeTests.swift' and donor['sha']=='5a1bf736994418b592bce6962686df85773f3c38'
+          assert donor['target']=='DuoReaderUITests/F05BundledPairNativeTests/testClosedDuoRealLighthousePairAndReturns()' and donor['flags']==['HAS_XCUI_HINGE'] and donor['originalClip']=='f05-lighthouse-pairs'
+          test=get(donor['path'],donor['sha']).decode()
+          checks=['func testClosedDuoRealLighthousePairAndReturns() throws {','app.launchArguments = []','app.launch()','let entry = button("enter-library")','gallery(0, title: mistTitle)','gallery(2, title: nightTitle)','page: 3, heading: "海的边缘"','let global=focus()','tap("tree-entry-灯塔", scroll: true)','XCTAssertEqual(Set([first,second]), Set([n1,n3]))','XCTAssertEqual(focus(),global)','hitPair(n1,title: nightTitle,quote: night,up: true)','hitPair(m1,title: mistTitle,quote: mist,up: false)','let hinge = try XCTUnwrap(XCUIDevice.shared.hinge)','let ids=Set(open.allElementsBoundByIndex.map(\\.identifier))','XCTAssertEqual(open.count, 2); XCTAssertEqual(ids.count, 2)','try signal("start")','try signal("end")','DUO_F05_CASE_TOKEN','O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC','prior.st_nlink == 1']
+          for s in checks: assert test.count(s)==1
+          assert test.count('        turn()')==2 and test.count('        shelf()')==3
+          assert all(s not in test for s in ['-nosplash','-storeProbe','-f05Seed','-f05DirectTopicFixture','-folioLab','-hingeFeedback','hinge.angle =','XCTAttachment','screenshot('])
+          assert test.index('try XCTUnwrap(ProcessInfo.processInfo.environment')<test.index('app.launch()')<test.index('try signal("start")')<test.index('let global=focus()')<test.index('hitPair(n1')<test.index('hitPair(m1')<test.index('try signal("end")')
+          assert n['controls']['visitedActualPages']==['Mist1','Night1','Night2','Night3'] and n['controls']['lighthouseRows']==['Mist1','Night1','Night3']
+          corpus=src['DuoReader/LibraryTexts.swift'].decode()
+          assert len(n['controls']['originalParagraphs'])==5
+          for literal in n['controls']['originalParagraphs']: assert corpus.count(literal)==1
+          literals=['雾从港口漫进来的时候，灯塔的光一圈一圈扫过水面。','灯塔背后的山坡挡住了镇上的灯。','远处的灯塔每隔几秒扫过海面。']
+          for literal in literals: assert corpus.count(literal)==1 and test.count(literal)==1
+          assert '林晚舟站在栈桥尽头，手里捏着一封迟到了三年的信。' in test and '起初我只能看见三颗星，后来，微弱的星光一点点浮出来。' in test
+          assert 'let mistBody = mist +' in test and 'let nightBody = night +' in test
+          assert 'try assertPage(nightTitle,author: "苏蔓青",page: 1,heading: "熄灯之后",body: nightBody)' in test
+          assert 'try assertPage(mistTitle,author: "林晚舟",page: 1,heading: "迟到的信",body: mistBody)' in test
+          assert 'atlas-pair-edition-v1\\0' in test and b'atlas-pair-edition-v1\\0' in final
+          assert b'paired: true' in final and b'nextComparisonPartner(to: first, current: second)' in final
+          assert b'.accessibilityIdentifier("tree-entry-" + topic.name)' in final
+          assert b'.accessibilityIdentifier("library-atlas")' in src['DuoReader/LibraryView.swift']
+          assert b'record.visit(window)' in src['DuoReader/ReaderScreen.swift']
+          assert b'destination = link' in src['DuoReader/LibraryView.swift']
+          print('F05_BUNDLED_PAIR_NATIVE_DONOR_SOURCE_ONLY_OK pins=37 selected_atlas_edits=88 selected_map_stages=4 donor_predicates=21 original_paragraphs=5 actual_native=NOT_RUN')
+          PY
+          test "$(wc -l < pin.log)" -eq 1
+          grep -Fxq -- 'F05_BUNDLED_PAIR_NATIVE_DONOR_SOURCE_ONLY_OK pins=37 selected_atlas_edits=88 selected_map_stages=4 donor_predicates=21 original_paragraphs=5 actual_native=NOT_RUN' pin.log
+          printf '%s\n' 'F05_BUNDLED_PAIR_NATIVE_DONOR_SOURCE_ONLY_OK pins=37 selected_atlas_edits=88 selected_map_stages=4 donor_predicates=21 original_paragraphs=5 actual_native=NOT_RUN'
