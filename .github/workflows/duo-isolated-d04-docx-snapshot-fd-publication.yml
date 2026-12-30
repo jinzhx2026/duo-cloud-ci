@@ -1,0 +1,267 @@
+name: Duo isolated D04 DOCX snapshot FD publication
+on:
+  push:
+    branches: [codex/duo-provision-273-ci]
+    paths: [.github/workflows/duo-isolated-d04-docx-snapshot-fd-publication.yml]
+permissions: {}
+concurrency:
+  group: duo-isolated-d04-docx-snapshot-fd-publication
+  cancel-in-progress: false
+jobs:
+  docx-snapshot-fd-publication:
+    if: >-
+      github.repository == 'jinzhx2026/duo-cloud-ci' && github.event.repository.private == false &&
+      github.ref == 'refs/heads/codex/duo-provision-273-ci' && github.run_attempt == '1' &&
+      github.event.created == false && github.event.deleted == false && github.event.forced == false &&
+      github.event.before == 'faf881ad65334ed6132ba792b9a7c3d95b3fcf8c' && github.event.head_commit.message == 'Duo isolated D04 DOCX snapshot FD publication'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 14
+    steps:
+      - name: Build actual DOCX snapshot and FD publication fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          unset GH_TOKEN GITHUB_TOKEN || :
+          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+          t=$(mktemp -d)
+          stage=FETCH
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_D04_DOCX_FD stage=%s result=FAIL\n" "$stage"; fi; rm -rf -- "$t"; exit "$rc"' EXIT
+          cd "$t"
+          test "$(uname -m)" = x86_64
+          git init -q source
+          timeout 80s git -C source -c credential.helper= fetch -q --no-tags --depth=1 https://github.com/jinzhx2026/duo-reader.git 0246f744fd5b1be967f16a7f12580e1fd24ab4c7 5442197b82411cfd2385ca0fa7840f3857349dd3 8f182df4169813a3aa14f458db517ccbfd580d1e d343f68ec03d898714ea1dac9f394d585d06ae2d >fetch.log 2>&1
+          stage=DEPENDENCY
+          git init -q upstream
+          timeout 80s git -C upstream -c credential.helper= fetch -q --no-tags --depth=1 https://github.com/weichsel/ZIPFoundation.git refs/tags/0.9.19 >dependency.log 2>&1
+          test "$(git --no-replace-objects -C upstream rev-parse 'FETCH_HEAD^{commit}')" = 02b6abe5f6eef7e3cbd5f247c5cc24e246efcfe0
+          test "$(git --no-replace-objects -C upstream rev-parse 'FETCH_HEAD^{tree}')" = c9636773a59ac51af7aa84f4ec18f050f716a56a
+          printf 'DUO_D04_DOCX_FD stage=DEPENDENCY result=PASS version=0.9.19\n'
+          mkdir scripts
+          stage=PIN
+          timeout 25s python3 -I -B - >pin.log 2>&1 <<'PY'
+          from pathlib import Path
+          import hashlib,subprocess
+          commit='0246f744fd5b1be967f16a7f12580e1fd24ab4c7'
+          def git(*a):
+              return subprocess.check_output(['git','--no-replace-objects','-C','source',*a])
+          def blob(b):
+              return hashlib.sha1(b'blob '+str(len(b)).encode()+b'\0'+b).hexdigest()
+          assert git('rev-parse',commit+'^{commit}').decode().strip()==commit
+          assert git('rev-parse',commit+'^{tree}').decode().strip()=='1a312a51cd87c5a00c820e0de1872663e4f2efcd'
+          p='ci/d04-strict-epub-admission-draft/'
+          pins={'prepare.py':'cf612a099ab73892e7aaf50a5a2f73adfc25f94d','StrictCopiedEPUBAdmissionChecks.swift':'4c1ffdb0fa07d0a7e457eebd72be3b027fd2041c','recipe.json':'e286447df4e91bb3108f31e01553e77f585a78fb','README.md':'74c770d749ca1feed5edb9dcee77efcf3d8db03a'}
+          for q,h in pins.items():
+              spec=commit+':'+p+q
+              assert git('rev-parse',spec).decode().strip()==h
+              assert git('cat-file','-t',h).strip()==b'blob'
+              b=git('show',spec)
+              assert blob(b)==h
+              if q!='README.md': (Path('scripts')/q).write_bytes(b)
+          compat='8f182df4169813a3aa14f458db517ccbfd580d1e'
+          assert git('rev-parse',compat+'^{commit}').decode().strip()==compat
+          assert git('rev-parse',compat+'^{tree}').decode().strip()=='cc0c7513a5964882289463148abfedecad87489f'
+          p='ci/d04-epub-linux-cookie-compat-draft/'
+          pins={'linux-compat.recipe.json':'715ca8eff2f80293895d461965bc855a90c33cd8','apply_compat.py':'49012719a50e8bdc822a7dd21af42f2199c6a501','README.md':'a712c72b5e22e029161c7e9bbb600f3fc692d44c'}
+          for q,h in pins.items():
+              spec=compat+':'+p+q
+              assert git('rev-parse',spec).decode().strip()==h
+              assert git('cat-file','-t',h).strip()==b'blob'
+              b=git('show',spec)
+              assert blob(b)==h
+              if q!='README.md': (Path('scripts')/q).write_bytes(b)
+          product='d343f68ec03d898714ea1dac9f394d585d06ae2d'
+          assert git('rev-parse',product+'^{commit}').decode().strip()==product
+          assert git('rev-parse',product+'^{tree}').decode().strip()=='99f213f8897f9f0370f20d9fa75764129e0089ee'
+          exact={"DuoReader/CollectionStore.swift":"523db497f38d35e92b6376ee8553f51204928efb","DuoReader/ImportedBook.swift":"e757f01a711ec3d12bb3e1ad4411a9ee1a22af7d","DuoReader/CollectionPassages.swift":"18d0699a9d19f9b68dda86db44da8f3f61a3d088","DuoReader/PersonalShelf.swift":"ad378abbd5e015fba5a144a9e52a29a7a9bcb516","DuoReaderUITests/DrawerTests.swift":"739066e8a3a7b407e0413a6109191bc7447b6737","ci/d09-stock-txt-decoder-review/StockTXTExcerpt.swift":"fe436d7aee5657fc29cfc01273c98fc8d8312e37","ci/d09-stock-txt-decoder-review/extract_and_check.py":"07ad7356771c9ca96fedeb591390f74def970390","ci/f02-same-byte-snapshot-draft/README.md":"689808423a714ab0d47f8fd35197e24818cfe78b","ci/e02-bundled-envelope-fixture-draft/BundledFixtureEnvelope.swift":"55882ff55eadfaa68068f2fbe6fbdc4b662820e6","ci/e02-bundled-no-replace-publication-draft/IsolatedNoReplaceFile.swift":"66e5dd17b433338b7ceda090d4ea10a69c770f3c","ci/d04-strict-admission-rejection-draft/StrictPickerFixtureBridge.swift":"d5f6c9d53a78b3f0aecb2a135f1177d182d046c2","ci/d04-bare-wire-foundation-draft/BareCollectionWireChecks.swift":"bab39f423900ba1f717f495b598f8b85bb829fe5","ci/d04-txt-snapshot-import-publication-draft/D04FixtureImportTransaction.swift":"1a376dc8d90ca1b96aef4d93c2a02f59fe20e447","ci/d04-txt-snapshot-import-publication-draft/D04FixtureImportChecks.swift":"06d0d843611442b12168f65ece4a784afc5def0b","ci/d04-txt-snapshot-import-publication-draft/recipe.json":"6bbf425b40597abb5c8e9c85296aec7cbb1a944d","ci/d04-txt-snapshot-import-publication-draft/README.md":"a654214223d1ca70b5e49e30fa1afb003e5f7986","project.yml":"47d92dcd7ac9ba7f3fd97ba1743bf7adc9cdec94","ci/epub-opf-duplicate-manifest-draft/recipe.json":"86c76dfa60c10f613d34aacdd92cbc72dfa65caa","ci/epub-opf-explicit-identity-mode-draft/recipe.json":"6426509ad4ce2c86391ab35d0e3bdfdde0160948","ci/epub-d09/build_fixture.py":"687f258f4c7598825a9421c3619fb394af18f0a2","ci/d04-strict-admission-rejection-draft/StrictCopiedSourceRead.swift":"4b7c1c51349b8e8020d0239fe79896d91d2b3807","ci/d04-strict-admission-rejection-draft/PendingFixtureStore.swift":"953c8c590c119844386b3a09257f40c61e3d8d7a","ci/d04-strict-epub-admission-draft/recipe.json":"e286447df4e91bb3108f31e01553e77f585a78fb","ci/d04-strict-epub-admission-draft/StrictCopiedEPUBAdmissionChecks.swift":"4c1ffdb0fa07d0a7e457eebd72be3b027fd2041c","ci/d04-strict-epub-admission-draft/prepare.py":"cf612a099ab73892e7aaf50a5a2f73adfc25f94d","ci/d04-strict-epub-admission-draft/README.md":"74c770d749ca1feed5edb9dcee77efcf3d8db03a","ci/d04-epub-linux-cookie-compat-draft/linux-compat.recipe.json":"715ca8eff2f80293895d461965bc855a90c33cd8","ci/d04-epub-linux-cookie-compat-draft/apply_compat.py":"49012719a50e8bdc822a7dd21af42f2199c6a501","ci/d04-epub-linux-cookie-compat-draft/README.md":"a712c72b5e22e029161c7e9bbb600f3fc692d44c","ci/d04-epub-snapshot-fd-publication-draft/recipe.json":"c2227216cdb073a50b19bc34261addcb71f2fb8d","ci/d04-epub-snapshot-fd-publication-draft/D04EPUBFDImportChecks.swift":"7770c615b12b30d222c97e151cea952c5608f3d7","ci/d04-epub-snapshot-fd-publication-draft/make_alternate.py":"e5b340a7fa4c4900b61a15b65adf5a5329be2b78","ci/d04-epub-snapshot-fd-publication-draft/README.md":"454b9ce7176ba70891d3bdf84da8595c8899a014","ci/docx-sdk273/Harbor.b64":"4b557d92ac51e9cbb0da77b9a5b22d72c97171e2","ci/docx-matrix/build_fixtures.py":"f7a7b567083f14cb1f950bb1134dafe746fb2913","ci/docx-matrix/main.swift":"e1797c002d69f04711c6c59f0408c5de9fcf8957","ci/docx-embedding-path-case-draft/recipe.json":"4a7e82c471f9b02b02ffb3bf277bcee506382caa","ci/docx-embedding-path-case-draft/DOCXEmbeddingPathCaseFixtures.swift":"c84d1ca2c661aa217551a326fdd1cc0fb92673a8","ci/docx-embedding-word-core-draft/WordEmbeddingCoreFixtures.swift":"771271a79e2acfdf63f1c54a73789cedb5bcc101","ci/docx-embedding-word-core-draft/prepare.py":"02a11f684a7661bc781b7236ea738dcff697e285","ci/docx-stock-parser-anchor-join-draft/prepare.py":"e01033ae13737342310bfcd4f8ce0ab3a577a5ca","ci/docx-stock-parser-anchor-join-draft/ParserAnchorJoin.swift":"f2b03c32f144fc5f218db42de8193a6364b33f1a","ci/d04-docx-snapshot-fd-publication-draft/recipe.json":"d0eacb6246433a09ac6bb35dbb341fbab175d6a9","ci/d04-docx-snapshot-fd-publication-draft/D04DOCXFDImportChecks.swift":"bea49f45fcc761d505cff12dc46b59506236037e","ci/d04-docx-snapshot-fd-publication-draft/make_fixtures.py":"fb40112b41d74f0163c8e1c49029ea1e161e205c","ci/d04-docx-snapshot-fd-publication-draft/README.md":"d2aef044aeadccb1058e65650e99da6c63ef84d8"}
+          assert len(exact)==46
+          for q,h in exact.items():
+              raw=git('show',product+':'+q)
+              assert git('rev-parse',product+':'+q).decode().strip()==h and blob(raw)==h
+              if q.startswith('ci/d04-docx-snapshot-fd-publication-draft/') and q.endswith(('.py','.swift','.json')):
+                  dst=Path('scripts')/Path(q).name
+                  if dst.name=='recipe.json': dst=dst.with_name('fd-docx-recipe.json')
+                  with dst.open('xb') as output: output.write(raw)
+              if q in ('ci/docx-sdk273/Harbor.b64','ci/docx-matrix/build_fixtures.py'):
+                  with (Path('scripts')/Path(q).name).open('xb') as output: output.write(raw)
+          PY
+          printf 'DUO_D04_DOCX_FD stage=PIN result=PASS fixture_inputs=4 compat_inputs=3 joined_pins=46\n'
+          stage=PREPARE
+          timeout 100s python3 -I -B scripts/prepare.py "$PWD/source" "$PWD/upstream" "$PWD/prepared" >prepare.log 2>&1
+          test "$(cat prepare.log)" = 'D04 STRICT COPIED EPUB SOURCE VERIFIED'
+          printf 'DUO_D04_DOCX_FD stage=PREPARE result=PASS official_modulemaps=1 product_units=4\n'
+          stage=COMPAT
+          timeout 30s python3 -I -B scripts/apply_compat.py "$PWD/prepared" "$PWD/inputs" >compat.log 2>&1
+          test "$(cat compat.log)" = 'D04 EPUB LINUX COOKIE COMPAT SOURCE VERIFIED'
+          printf 'DUO_D04_DOCX_FD stage=COMPAT result=PASS changed_upstream_files=1 original_untouched=YES\n'
+          stage=JOIN
+          timeout 45s python3 -I -B scripts/make_fixtures.py "$PWD/scripts/Harbor.b64" "$PWD/scripts/build_fixtures.py" "$PWD/inputs/docx-data" >docx-data.log 2>&1
+          test "$(cat docx-data.log)" = 'D04 DOCX FD INPUTS VERIFIED'
+          timeout 25s python3 -I -B - >join.log 2>&1 <<'PY'
+          from pathlib import Path
+          import hashlib,subprocess,json
+          def git(*a):
+              return subprocess.check_output(['git','--no-replace-objects','-C','source',*a])
+          def blob(b):
+              return hashlib.sha1(b'blob '+str(len(b)).encode()+b'\0'+b).hexdigest()
+          def apply(old,edit_list,before,after):
+              assert blob(old)==before
+              selected=old
+              for e in edit_list:
+                  a,b=e['before'].encode(),e['after'].encode()
+                  assert selected.count(a)==1
+                  selected=selected.replace(a,b)
+              assert blob(selected)==after
+              inv=selected
+              for e in reversed(edit_list):
+                  a,b=e['before'].encode(),e['after'].encode()
+                  assert inv.count(b)==1
+                  inv=inv.replace(b,a)
+              assert inv==old
+              return selected
+          spec=json.loads(Path('scripts/fd-docx-recipe.json').read_bytes())
+          product='d343f68ec03d898714ea1dac9f394d585d06ae2d'
+          tx=spec['transaction_overlay']
+          old=git('show',product+':'+tx['path'])
+          assert tx['before']=='1a376dc8d90ca1b96aef4d93c2a02f59fe20e447' and tx['after']=='6a5b004b64e7f140ceff2d6a021bae72ac2f2ccb' and len(tx['edits'])==9
+          selected=apply(old,tx['edits'],tx['before'],tx['after'])
+          parser_spec=spec['parser']
+          base=git('show',product+':DuoReader/ImportedBook.swift')
+          prior_parser=json.loads(git('show',product+':'+parser_spec['prior_recipe']))
+          assert len(prior_parser['edits'])==3 and blob(base)==parser_spec['stock']=='e757f01a711ec3d12bb3e1ad4411a9ee1a22af7d'
+          core=apply(base,prior_parser['edits'],prior_parser['input_sha'],prior_parser['output_sha'])
+          assert blob(core)==parser_spec['before']=='00ad2bf3566046c54b86a22cb75d8705e6cc7fb3' and len(parser_spec['edits'])==1
+          parser=apply(core,parser_spec['edits'],parser_spec['before'],parser_spec['after'])
+          assert blob(parser)=='92a6f37d44867a56c95eb566c912b84b5e624b51'
+          prior=json.loads(git('show',product+':ci/d04-txt-snapshot-import-publication-draft/recipe.json'))
+          sha=prior['sha_recipe']
+          donor=git('show',product+':'+sha['donor']).decode()
+          assert donor.count(sha['start'])==1 and donor.count(sha['end'])==1
+          method=donor[donor.index(sha['start']):donor.index(sha['end'])]
+          assert blob(method.encode())==sha['method_blob']
+          digest=(sha['prefix']+method+sha['suffix']).encode()
+          sha_patch=spec['sha_overlay']
+          assert blob(digest)==sha_patch['before']=='ee1785376dfcbb67d1c1d9bf39a41fac3d1f08f7' and len(sha_patch['edits'])==1
+          digest=apply(digest,sha_patch['edits'],sha_patch['before'],sha_patch['after'])
+          assert blob(digest)=='8eef2aff6d068136047fbef0958fa6bee0374c69'
+          fixture=Path('scripts/D04DOCXFDImportChecks.swift').read_bytes()
+          assert blob(fixture)=='bea49f45fcc761d505cff12dc46b59506236037e'
+          directory=Path('inputs/docx-fixture');directory.mkdir(mode=0o700)
+          for name,raw in [('ImportedBook.swift',parser),('D04FixtureImportTransaction.swift',selected),('D04FixtureSHA.swift',digest),('D04DOCXFDImportChecks.swift',fixture)]:
+              with (directory/name).open('xb') as out: out.write(raw)
+          fixture_names={'compressed.docx':'original','stored.docx':'stored','alternate.docx':'alternate','embedding.docx':'embedding','crc.docx':'crc','missing.docx':'missing'}
+          data=Path('inputs/docx-data')
+          assert {x.name for x in data.iterdir()}==set(fixture_names)
+          for name,key in fixture_names.items():
+              raw=(data/name).read_bytes(); meta=spec['fixtures'][key]
+              assert len(raw)==meta[0] and len(raw)<=1<<20 and hashlib.sha256(raw).hexdigest()==meta[1]
+          assert len(list(Path('inputs').rglob('module.modulemap')))==1
+          print('D04 DOCX FD JOIN VERIFIED')
+          PY
+          test "$(cat join.log)" = 'D04 DOCX FD JOIN VERIFIED'
+          sha256sum inputs/docx-data/* > docx-sha256.txt
+          printf 'DUO_D04_DOCX_FD stage=JOIN result=PASS product_units=4 fd_inverse=9 parser_inverse=4 sha_inverse=1 synthetic_exact=6 cap=1048576\n'
+          stage=IMAGE
+          image=docker.io/library/swift@sha256:dea1cda968f50709f8a40d68efc84248c2402a12ec03bf2b0ca76cbafc939a39
+          timeout 160s docker pull -q "$image" >image.log 2>&1
+          stage=ISOLATED
+          timeout 320s docker run --rm -i --pull=never --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges --user "$(id -u):$(id -g)" \
+            --tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777,size=512m \
+            --mount "type=bind,src=$PWD/inputs,dst=/inputs,readonly" --workdir /inputs \
+            -e HOME=/tmp -e CLANG_MODULE_CACHE_PATH=/tmp/module-cache "$image" /bin/bash -se <<'SWIFT'
+          set -euo pipefail
+          umask 077
+          private_home=$(mktemp -d /tmp/d04docxhome.XXXXXX)
+          chmod 700 "$private_home"
+          export HOME="$private_home" XDG_CONFIG_HOME="$private_home/config" TMPDIR=/tmp
+          stage=VERSION
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_D04_DOCX_FD stage=%s result=FAIL\n" "$stage"; fi; exit "$rc"' EXIT
+          test "$(uname -m)" = x86_64
+          swiftc --version > /tmp/toolchain
+          grep -Eq 'Swift version 6\.4\.3([[:space:]]|$)' /tmp/toolchain
+          grep -Eq '^Target: x86_64-.*linux' /tmp/toolchain
+          printf 'DUO_D04_DOCX_FD stage=VERSION swift=6.4.3 platform=linux-x86_64 result=PASS\n'
+          mkdir -m 700 /tmp/epub-modules /tmp/module-cache
+          test -r /usr/include/zlib.h
+          # Fixed first-error vocabulary only. Do not emit stderr or paths.
+          diagnostics() {
+            known=""
+            for source in /inputs/zip-src/*.swift /inputs/docx-fixture/*.swift; do
+              test -f "$source"
+              name=${source##*/}
+              known="$known $name"
+            done
+            LC_ALL=C awk -v known="$known" '
+            BEGIN { split(known, names, / +/); for (k in names) if (names[k]!="") allowed[names[k]]=1 }
+            match($0,/[A-Za-z0-9_+.-]+\.swift:[0-9]+(:[0-9]+)?: error:/) {
+              start=RSTART; width=RLENGTH
+              loc=substr($0,start,width); sub(/: error:$/,"",loc)
+              split(loc, bits,":")
+              if (!(bits[1] in allowed) || length(bits[2])>6 || length(bits[3])>6) next
+              msg=substr($0,start+width)
+              category="OTHER"
+              if (msg ~ /value of optional type.*must be unwrapped/) category="OPTIONAL_UNWRAP"
+              else if (msg ~ /cannot convert value of type|cannot convert return expression/) category="TYPE_CONVERSION"
+              else if (msg ~ /cannot find.*in scope|has no member/) category="MISSING_SYMBOL"
+              else if (msg ~ /no such module|could not build.*module/) category="MODULE"
+              else if (msg ~ /actor-isolated|actor isolation|main actor/) category="ACTOR"
+              else if (msg ~ /ambiguous use/) category="AMBIGUOUS"
+              else if (msg ~ /extra argument|missing argument|incorrect argument label/) category="ARGUMENT"
+              key=loc " " category
+              if (!(key in seen) && printed<12) {
+                seen[key]=1; printed++
+                printf "DUO_D04_DOCX_FD location=%s category=%s\n",loc,category
+              }
+            }
+            END { if (printed==0) print "DUO_D04_DOCX_FD location=NONE category=UNCLASSIFIED" }
+            ' "$1"
+            LC_ALL=C awk '/error:/ {
+              msg=substr($0,index($0,"error:")+6)
+              vocabulary="a an and are as at be been before both but by can cannot command compile compiler compiling contains could definition did directory does duplicate emit empty end error executable exists expected explicit external failed failure file files find flag flags for found frontend from function has have illegal import in included includes incompatible input inputs invalid is it library libraries link linker linking location main map missing module modules multiple must name names no non not of only open option options or output outputs parse path private read requires reserved same search should source specified static supported swift target the this to too type unable undefined unexpected unknown unsupported used valid value version was were while with without write written identifier character characters twice once different executable modulemap process permission denied operation permitted argument arguments line number numbers syntax object objects symbol symbols reference references malformed available unavailable dependencies dependency language mode build building generated intermediate declare declaration top level top-level attribute actor isolation declarations package manifest visibility extension provided located given using format fatal redefinition"
+              split(vocabulary, allowed, / +/); for (k in allowed) safe[allowed[k]]=1
+              n=split(msg, words, /[[:space:]]+/); line=""; previous=""
+              for (i=1; i<=n && i<=80; i++) {
+                token=words[i]; if (token=="") continue
+                sub(/[.,:]$/,"",token)
+                nextToken=(token in safe ? token : "[redacted]")
+                if (nextToken=="[redacted]" && previous==nextToken) continue
+                needed=(line=="" ? nextToken : line " " nextToken)
+                if (length(needed)>160) break
+                line=needed; previous=nextToken
+              }
+              if (line=="") line="[redacted]"
+              printf "DUO_D04_DOCX_FD error_vocab=%s\n",line
+              printed=1; exit
+            }
+            END { if (!printed) print "DUO_D04_DOCX_FD error_vocab=NONE" }' "$1"
+          }
+          stage=ZIP_MODULE
+          rc=0
+          timeout 110s swiftc -swift-version 5 -module-cache-path /tmp/module-cache -parse-as-library -module-name ZIPFoundation -I /inputs/cz -Xcc -D_GNU_SOURCE=1 -emit-library -emit-module -emit-module-path /tmp/epub-modules/ZIPFoundation.swiftmodule /inputs/zip-src/*.swift -o /tmp/epub-modules/libZIPFoundation.so > /tmp/zip.log 2>&1 || rc=$?
+          if [ "$rc" -ne 0 ]; then diagnostics /tmp/zip.log; printf 'DUO_D04_DOCX_FD compiler_exit=%s\n' "$rc"; exit "$rc"; fi
+          test -s /tmp/epub-modules/libZIPFoundation.so
+          test -s /tmp/epub-modules/ZIPFoundation.swiftmodule
+          printf 'DUO_D04_DOCX_FD stage=ZIP_MODULE result=PASS\n'
+          stage=FULL_PARSER
+          rc=0
+          timeout 110s swiftc -swift-version 5 -parse-as-library -module-cache-path /tmp/module-cache -I /tmp/epub-modules -I /inputs/cz -Xcc -D_GNU_SOURCE=1 -L /tmp/epub-modules -lZIPFoundation -lz /inputs/docx-fixture/ImportedBook.swift /inputs/docx-fixture/D04FixtureImportTransaction.swift /inputs/docx-fixture/D04FixtureSHA.swift /inputs/docx-fixture/D04DOCXFDImportChecks.swift -o /tmp/docx-check >/tmp/compile.log 2>&1 || rc=$?
+          if [ "$rc" -ne 0 ]; then diagnostics /tmp/compile.log; printf 'DUO_D04_DOCX_FD compiler_exit=%s\n' "$rc"; exit "$rc"; fi
+          printf 'DUO_D04_DOCX_FD stage=FULL_PARSER result=PASS\n'
+          stage=FIXTURE
+          rc=0
+          ulimit -c 0
+          LD_LIBRARY_PATH=/tmp/epub-modules timeout 65s /tmp/docx-check /inputs/docx-data >/tmp/output.log 2>/tmp/fixture.err || rc=$?
+          if [ "$rc" -ne 0 ]; then
+            grep -Ex "D04_DOCX_FD_STAGE (inputs|positive|replay|embedding|damage|sameBytes|shortRead|collision|membership|symlink|complete)|D04_DOCX_FD_FAIL code=(fresh|stat|args|members|inputs|sameLength|decode|ack|readback|oneUse|replace|differentInode|snapshot|replacement|legacyEmbedding|strictEmbedding|strictClass|embeddingHeld|legacyDamage|legacyDamageClass|damageAccepted|damageClass|damageHeld|sameRename|sameInode|truncate|shortAccepted|shortClass|short|collision|collisionBytes|collisionMembers|collisionReopen|membership|newMembership|symlinkSetup|symlinkAccepted|symlinkClass|symlink|originals)" /tmp/output.log | head -n 12 || true
+            printf 'DUO_D04_DOCX_FD fixture_exit=%s\n' "$rc"; exit "$rc"
+          fi
+          { printf 'D04_DOCX_FD_STAGE %s\n' inputs positive replay embedding damage sameBytes shortRead collision membership symlink complete; printf '%s\n' D04_DOCX_SNAPSHOT_FD_PUBLICATION_FIXTURE_OK; } >/tmp/expected
+          cmp -s /tmp/expected /tmp/output.log
+          test ! -s /tmp/fixture.err
+          cat /tmp/expected
+          printf 'DUO_D04_DOCX_FD stage=FIXTURE result=PASS scope=ACTUAL_SYNTHETIC_DOCX_FD_PUBLICATION_ONLY\n'
+          SWIFT
+          stage=VERIFY_UNCHANGED
+          sha256sum -c docx-sha256.txt >sha-after.log 2>&1
+          printf 'DUO_D04_DOCX_FD stage=VERIFY_UNCHANGED result=PASS synthetic_files=6\n'
