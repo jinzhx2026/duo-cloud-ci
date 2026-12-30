@@ -1,0 +1,189 @@
+name: Duo isolated corrected appearance and first hint
+on:
+  push:
+    branches: [codex/duo-provision-273-ci]
+    paths: [.github/workflows/duo-isolated-appearance-hint-corrected.yml]
+permissions: {}
+concurrency:
+  group: duo-isolated-appearance-hint-corrected
+  cancel-in-progress: false
+jobs:
+  a06-appearance:
+    if: >-
+      github.repository == 'jinzhx2026/duo-cloud-ci' && github.event.repository.private == false &&
+      github.ref == 'refs/heads/codex/duo-provision-273-ci' && github.run_attempt == '1' &&
+      github.event.created == false && github.event.deleted == false && github.event.forced == false &&
+      github.event.before == '0cca1d1ad92c6604e900a7cd3cae31db7974b0e0' && github.event.head_commit.message == 'Run corrected appearance marker and first hint source test'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Test exact imported text appearance policy
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          unset GH_TOKEN GITHUB_TOKEN || :
+          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+          t=$(mktemp -d)
+          stage=FETCH
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_A06_APPEARANCE stage=%s result=FAIL\n" "$stage"; fi; rm -rf -- "$t"; exit "$rc"' EXIT
+          cd "$t"
+          test "$(uname -m)" = x86_64
+          git init -q source
+          timeout 100s git -C source -c credential.helper= fetch -q --no-tags --depth=1 https://github.com/jinzhx2026/duo-reader.git 9b0155b028c0cb077713c205f9131a7ca2020277 >fetch.log 2>&1
+          mkdir fixtures
+          stage=PIN
+          timeout 25s python3 -I -B - >pin.log 2>&1 <<'PY'
+          from pathlib import Path
+          import hashlib,json,subprocess
+          commit='9b0155b028c0cb077713c205f9131a7ca2020277'
+          def git(*a):
+              return subprocess.check_output(['git','-C','source',*a])
+          def blob(b):
+              return hashlib.sha1(b'blob '+str(len(b)).encode()+b'\0'+b).hexdigest()
+          assert git('rev-parse',commit+'^{commit}').decode().strip()==commit
+          def get(p,h):
+              q=commit+':'+p
+              assert git('rev-parse',q).decode().strip()==h
+              assert git('cat-file','-t',h).strip()==b'blob'
+              b=git('show',q)
+              assert blob(b)==h
+              return b
+          recipe=json.loads(get('ci/a06-typed-appearance-current-draft/recipe.json','b2f3c89191f7ead07fa7d113d8ebf2bed13188b8'))
+          assert recipe['helper']=={'donor':'ci/a06-owned-appearance-draft/owned-appearance.patch','target':'DuoReader/OwnedReadingAppearance.swift','sha':'54bb85dc74dabfefb60a7ecdb58dc1fc25b24a05'}
+          patch=get(recipe['helper']['donor'],'3abd5b84c3b622d89ada9334ed896a7e0179b76c')
+          marker=b'diff --git a/DuoReader/OwnedReadingAppearance.swift b/DuoReader/OwnedReadingAppearance.swift\n'
+          assert patch.count(marker)==1
+          block=patch.split(marker,1)[1].split(b'diff --git ',1)[0]
+          hunk=b'@@ -0,0 +1,24 @@\n'
+          assert block.count(hunk)==1
+          added=block.split(hunk,1)[1].splitlines(keepends=True)
+          assert len(added)==24 and all(line.startswith(b'+') for line in added)
+          helper=b''.join(line[1:] for line in added)
+          assert blob(helper)==recipe['helper']['sha']
+          (Path('fixtures')/'OwnedReadingAppearance.swift').write_bytes(helper)
+          (Path('fixtures')/'AppearanceCheck.swift').write_bytes(get('ci/a06-owned-appearance-draft/AppearanceCheck.swift','126fe6b205f3420fd5ccaacc1ca43c0051146f50'))
+          PY
+          printf 'DUO_A06_APPEARANCE stage=PIN result=PASS compile_units=2 source_pins=3\n'
+          stage=IMAGE
+          image=docker.io/library/swift@sha256:dea1cda968f50709f8a40d68efc84248c2402a12ec03bf2b0ca76cbafc939a39
+          timeout 160s docker pull -q "$image" >image.log 2>&1
+          stage=ISOLATED
+          timeout 175s docker run --rm -i --pull=never --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges --user "$(id -u):$(id -g)" \
+            --tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777,size=512m \
+            --mount "type=bind,src=$PWD/fixtures,dst=/fixtures,readonly" --workdir /fixtures \
+            -e HOME=/tmp -e CLANG_MODULE_CACHE_PATH=/tmp/module-cache "$image" /bin/bash -se <<'SWIFT'
+          set -euo pipefail
+          stage=VERSION
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_A06_APPEARANCE stage=%s result=FAIL\n" "$stage"; fi; exit "$rc"' EXIT
+          test "$(uname -m)" = x86_64
+          swiftc --version > /tmp/toolchain
+          grep -Eq 'Swift version 6\.4\.3([[:space:]]|$)' /tmp/toolchain
+          grep -Eq '^Target: x86_64-.*linux' /tmp/toolchain
+          printf 'DUO_A06_APPEARANCE stage=VERSION swift=6.4.3 platform=linux-x86_64 result=PASS\n'
+          stage=COMPILE
+          timeout 110s swiftc -swift-version 5 -parse-as-library -module-cache-path /tmp/module-cache OwnedReadingAppearance.swift AppearanceCheck.swift -o /tmp/fixed-fixture > /tmp/compile.log 2>&1
+          printf 'DUO_A06_APPEARANCE stage=COMPILE result=PASS\n'
+          stage=FIXTURE
+          rc=0
+          timeout 25s /tmp/fixed-fixture > /tmp/output.log 2>&1 || rc=$?
+          if [ "$rc" -ne 0 ]; then
+            grep -Eo 'AppearanceCheck\.swift:[0-9]+' /tmp/output.log | sort -u | head -8 || :
+            printf 'DUO_A06_APPEARANCE fixture_exit=%s\n' "$rc"
+            exit "$rc"
+          fi
+          test "$(cat /tmp/output.log)" = 'owned text appearance checks passed'
+          printf 'DUO_A06_APPEARANCE stage=FIXTURE result=PASS scope=EXACT_APPEARANCE_HELPER_ONLY\n'
+          SWIFT
+  a02-first-hint:
+    if: >-
+      github.repository == 'jinzhx2026/duo-cloud-ci' && github.event.repository.private == false &&
+      github.ref == 'refs/heads/codex/duo-provision-273-ci' && github.run_attempt == '1' &&
+      github.event.created == false && github.event.deleted == false && github.event.forced == false &&
+      github.event.before == '0cca1d1ad92c6604e900a7cd3cae31db7974b0e0' && github.event.head_commit.message == 'Run corrected appearance marker and first hint source test'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Test exact paper hint first-mount admission
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          unset GH_TOKEN GITHUB_TOKEN || :
+          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+          t=$(mktemp -d)
+          stage=FETCH
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_A02_HINT stage=%s result=FAIL\n" "$stage"; fi; rm -rf -- "$t"; exit "$rc"' EXIT
+          cd "$t"
+          test "$(uname -m)" = x86_64
+          git init -q source
+          timeout 100s git -C source -c credential.helper= fetch -q --no-tags --depth=1 https://github.com/jinzhx2026/duo-reader.git 9b0155b028c0cb077713c205f9131a7ca2020277 >fetch.log 2>&1
+          mkdir fixtures
+          stage=PIN
+          timeout 25s python3 -I -B - >pin.log 2>&1 <<'PY'
+          from pathlib import Path
+          import hashlib,json,subprocess
+          commit='9b0155b028c0cb077713c205f9131a7ca2020277'
+          def git(*a):
+              return subprocess.check_output(['git','-C','source',*a])
+          def blob(b):
+              return hashlib.sha1(b'blob '+str(len(b)).encode()+b'\0'+b).hexdigest()
+          assert git('rev-parse',commit+'^{commit}').decode().strip()==commit
+          def get(p,h):
+              q=commit+':'+p
+              assert git('rev-parse',q).decode().strip()==h
+              assert git('cat-file','-t',h).strip()==b'blob'
+              b=git('show',q)
+              assert blob(b)==h
+              return b
+          base='ci/a02-first-hint-persistence-draft/'
+          patch=get(base+'a02-first-hint-after36.patch','87aabced62f403b64d2403a4dda55f956953180a')
+          assert hashlib.sha256(patch).hexdigest()=='975a819c816df3dd28e5392292b2057afbffea00d1ecb28af1edec6f3218c3bf'
+          get(base+'prepare.py','4b48cf0eb38f28748843285acf03184dd164fa87')
+          fixture=get(base+'PaperHintChecks.swift','374871f70c17c4a69ce2acb32a6fe86d3a0c9732')
+          assert hashlib.sha256(fixture).hexdigest()=='f50408bd4b2f0f85868ab27d4ad58822e1b854e3a1a48b620504dd7b47dbef56'
+          begin=b'+enum PaperHintAdmission {\n'
+          end=b'+}\n'
+          assert patch.count(begin)==1
+          i=patch.index(begin)
+          j=patch.index(end,i)+len(end)
+          added=patch[i:j].splitlines()
+          assert len(added)==5 and all(x.startswith(b'+') for x in added)
+          helper=b'\n'.join(x[1:] for x in added)
+          assert hashlib.sha256(helper).hexdigest()=='6810f31fae5b803b935a325c0cc8cb7c11178af35c0bda869f085b13a185b7d9'
+          (Path('fixtures')/'PaperHintAdmission.swift').write_bytes(helper)
+          (Path('fixtures')/'PaperHintChecks.swift').write_bytes(fixture)
+          PY
+          printf 'DUO_A02_HINT stage=PIN result=PASS compile_units=2 source_pins=3 patch_hunk_only=1\n'
+          stage=IMAGE
+          image=docker.io/library/swift@sha256:dea1cda968f50709f8a40d68efc84248c2402a12ec03bf2b0ca76cbafc939a39
+          timeout 160s docker pull -q "$image" >image.log 2>&1
+          stage=ISOLATED
+          timeout 175s docker run --rm -i --pull=never --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges --user "$(id -u):$(id -g)" \
+            --tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777,size=512m \
+            --mount "type=bind,src=$PWD/fixtures,dst=/fixtures,readonly" --workdir /fixtures \
+            -e HOME=/tmp -e CLANG_MODULE_CACHE_PATH=/tmp/module-cache "$image" /bin/bash -se <<'SWIFT'
+          set -euo pipefail
+          stage=VERSION
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_A02_HINT stage=%s result=FAIL\n" "$stage"; fi; exit "$rc"' EXIT
+          test "$(uname -m)" = x86_64
+          swiftc --version > /tmp/toolchain
+          grep -Eq 'Swift version 6\.4\.3([[:space:]]|$)' /tmp/toolchain
+          grep -Eq '^Target: x86_64-.*linux' /tmp/toolchain
+          printf 'DUO_A02_HINT stage=VERSION swift=6.4.3 platform=linux-x86_64 result=PASS\n'
+          stage=COMPILE
+          timeout 110s swiftc -swift-version 5 -parse-as-library -module-cache-path /tmp/module-cache PaperHintAdmission.swift PaperHintChecks.swift -o /tmp/fixed-fixture > /tmp/compile.log 2>&1
+          printf 'DUO_A02_HINT stage=COMPILE result=PASS\n'
+          stage=FIXTURE
+          rc=0
+          timeout 25s /tmp/fixed-fixture > /tmp/output.log 2>&1 || rc=$?
+          if [ "$rc" -ne 0 ]; then
+            grep -Eo 'PaperHintChecks\.swift:[0-9]+' /tmp/output.log | sort -u | head -8 || :
+            printf 'DUO_A02_HINT fixture_exit=%s\n' "$rc"
+            exit "$rc"
+          fi
+          test "$(cat /tmp/output.log)" = A02_FIRST_HINT_ADMISSION_HOST_OK
+          printf 'DUO_A02_HINT stage=FIXTURE result=PASS scope=EXACT_HINT_POLICY_AND_ISOLATED_LINUX_PREFS\n'
+          SWIFT
