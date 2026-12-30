@@ -1,0 +1,34 @@
+name: Isolated closed shelf ribbon donor source only
+on:
+  push:
+    branches: [codex/duo-provision-273-ci]
+    paths: ['.github/workflows/duo-isolated-ribbon-closed-donor-source-only.yml']
+permissions: {}
+jobs:
+  source-only:
+    if: github.event.repository.private == false && github.run_attempt == '1' && github.event.before == '1d83f497fb9a8b3805ec4759186f34608803f851' && github.event.head_commit.message == 'Run isolated closed shelf ribbon donor source verification'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - name: Exact public source and verifier pins
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+          scratch="$(mktemp -d "${RUNNER_TEMP}/ribbon-src.XXXXXXXX")"
+          trap 'rm -rf -- "$scratch"' EXIT
+          product="$scratch/product"
+          git init -q "$product"
+          timeout 90 git -C "$product" -c credential.helper= -c core.hooksPath=/dev/null -c protocol.file.allow=never -c protocol.ext.allow=never fetch -q --depth=1 --no-tags https://github.com/jinzhx2026/duo-reader.git 0a974d9d360d53b163fef71293e2f32cd857b339
+          test "$(git -C "$product" rev-parse FETCH_HEAD)" = 0a974d9d360d53b163fef71293e2f32cd857b339
+          test "$(git -C "$product" rev-parse FETCH_HEAD^{tree})" = 614df1e082cf19d594135d5c758badbaaeac2f05
+          for pair in recipe.json:4c273d6e9b55e497a9819b7fcb220f755ba9a1a4 verify.py:21afd0f5849d24049959eddd0cb133ca61439d47 README.md:d86e730099b3c77c53278acdad3d3a210e9ca6b4; do
+            file="${pair%:*}"
+            pin="${pair#*:}"
+            test "$(git -C "$product" rev-parse "0a974d9d360d53b163fef71293e2f32cd857b339:ci/shelf-ribbon-closed-round-trip-draft/$file")" = "$pin"
+            git -C "$product" show "0a974d9d360d53b163fef71293e2f32cd857b339:ci/shelf-ribbon-closed-round-trip-draft/$file" > "$scratch/$file"
+            test "$(git hash-object "$scratch/$file")" = "$pin"
+          done
+          printf '%s\n' 'RIBBON_NATIVE_DONOR_FIXED_SOURCE_PIN_OK files=3'
+          timeout 90 /usr/bin/python3 -I -B "$scratch/verify.py" "$product" 0a974d9d360d53b163fef71293e2f32cd857b339
