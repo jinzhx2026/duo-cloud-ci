@@ -1,0 +1,94 @@
+name: Duo isolated D04 copied-source descriptor
+on:
+  push:
+    branches: [codex/duo-provision-273-ci]
+    paths: [.github/workflows/duo-isolated-d04-strict-copy-descriptor.yml]
+permissions: {}
+concurrency:
+  group: duo-isolated-d04-strict-copy-descriptor
+  cancel-in-progress: false
+jobs:
+  strict-copy-descriptor:
+    if: >-
+      github.repository == 'jinzhx2026/duo-cloud-ci' && github.event.repository.private == false &&
+      github.ref == 'refs/heads/codex/duo-provision-273-ci' && github.run_attempt == '1' &&
+      github.event.created == false && github.event.deleted == false && github.event.forced == false &&
+      github.event.before == '098b2bb5031e38e8d194c0e6976ca07fb8e2f3f5' && github.event.head_commit.message == 'Run isolated D04 strict copy descriptor'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Test exact synthetic copied-source descriptor and real pending store
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          unset GH_TOKEN GITHUB_TOKEN || :
+          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+          t=$(mktemp -d)
+          stage=FETCH
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_D04_COPY_DESCRIPTOR stage=%s result=FAIL\n" "$stage"; fi; rm -rf -- "$t"; exit "$rc"' EXIT
+          cd "$t"
+          test "$(uname -m)" = x86_64
+          git init -q source
+          timeout 100s git -C source -c credential.helper= fetch -q --no-tags --depth=1 https://github.com/jinzhx2026/duo-reader.git c30c587b2da6c59f289ae9d937a1f55b44db6c1b >fetch.log 2>&1
+          mkdir fixtures
+          stage=PIN
+          timeout 25s python3 -I -B - >pin.log 2>&1 <<'PY'
+          from pathlib import Path
+          import hashlib,json,subprocess
+          commit='c30c587b2da6c59f289ae9d937a1f55b44db6c1b'
+          def git(*a):
+              return subprocess.check_output(['git','-C','source',*a])
+          def blob(b):
+              return hashlib.sha1(b'blob '+str(len(b)).encode()+b'\0'+b).hexdigest()
+          assert git('rev-parse',commit+'^{commit}').decode().strip()==commit
+          def get(p,h):
+              q=commit+':'+p
+              assert git('rev-parse',q).decode().strip()==h
+              assert git('cat-file','-t',h).strip()==b'blob'
+              b=git('show',q)
+              assert blob(b)==h
+              return b
+          assert git('rev-parse',commit+'^{tree}').decode().strip()=='6b91a18dfdf538e52d84b5ad611dfea25d444e5f'
+          p='ci/d04-strict-admission-rejection-draft/'
+          pinned={'StrictCopiedSourceRead.swift':'4b7c1c51349b8e8020d0239fe79896d91d2b3807','StrictCopiedSourceReadChecks.swift':'91d6f514c3417e955a518f1f759fbc2bd366d483','STRICT_COPY_CAPTURE.review.md':'2aac0005027096d5b3f64315ea4f6d9362419809','STRICT_COPY_CAPTURE.pins.json':'73afd19862c0550d2ceb9d12b11b62bbbaa07a6e','PendingFixtureStore.swift':'953c8c590c119844386b3a09257f40c61e3d8d7a'}
+          for q,h in pinned.items():
+              b=get(p+q,h)
+              if q.endswith('.swift'):
+                  (Path('fixtures')/q).write_bytes(b)
+          manifest=json.loads(get(p+'STRICT_COPY_CAPTURE.pins.json',pinned['STRICT_COPY_CAPTURE.pins.json']))
+          assert manifest['executed'] is False and manifest['marker']=='D04 STRICT COPY DESCRIPTOR SYNTHETIC OK 15'
+          for q,info in manifest['dormant_files'].items():
+              assert pinned[q]==info['sha'] and len(get(p+q,pinned[q]))==info['bytes']
+          PY
+          printf 'DUO_D04_COPY_DESCRIPTOR stage=PIN result=PASS compile_units=3 pinned_inputs=5\n'
+          stage=IMAGE
+          image=docker.io/library/swift@sha256:dea1cda968f50709f8a40d68efc84248c2402a12ec03bf2b0ca76cbafc939a39
+          timeout 160s docker pull -q "$image" >image.log 2>&1
+          stage=ISOLATED
+          timeout 175s docker run --rm -i --pull=never --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges --user "$(id -u):$(id -g)" \
+            --tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777,size=512m \
+            --mount "type=bind,src=$PWD/fixtures,dst=/fixtures,readonly" --workdir /fixtures \
+            -e HOME=/tmp -e CLANG_MODULE_CACHE_PATH=/tmp/module-cache "$image" /bin/bash -se <<'SWIFT'
+          set -euo pipefail
+          stage=VERSION
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_D04_COPY_DESCRIPTOR stage=%s result=FAIL\n" "$stage"; fi; exit "$rc"' EXIT
+          test "$(uname -m)" = x86_64
+          swiftc --version > /tmp/toolchain
+          grep -Eq 'Swift version 6\.4\.3([[:space:]]|$)' /tmp/toolchain
+          grep -Eq '^Target: x86_64-.*linux' /tmp/toolchain
+          printf 'DUO_D04_COPY_DESCRIPTOR stage=VERSION swift=6.4.3 platform=linux-x86_64 result=PASS\n'
+          stage=COMPILE
+          timeout 110s swiftc -swift-version 5 -parse-as-library -module-cache-path /tmp/module-cache StrictCopiedSourceRead.swift PendingFixtureStore.swift StrictCopiedSourceReadChecks.swift -o /tmp/fixed-fixture > /tmp/compile.log 2>&1
+          printf 'DUO_D04_COPY_DESCRIPTOR stage=COMPILE result=PASS\n'
+          stage=FIXTURE
+          rc=0
+          timeout 25s /tmp/fixed-fixture > /tmp/output.log 2>&1 || rc=$?
+          if [ "$rc" -ne 0 ]; then
+            printf 'DUO_D04_COPY_DESCRIPTOR fixture_exit=%s\n' "$rc"
+            exit "$rc"
+          fi
+          test "$(cat /tmp/output.log)" = "D04 STRICT COPY DESCRIPTOR SYNTHETIC OK 15"
+          printf 'DUO_D04_COPY_DESCRIPTOR stage=FIXTURE result=PASS cases=15 scope=ACTUAL_SYNTHETIC_COPY_DESCRIPTOR_PENDING_STORE_ONLY\n'
+          SWIFT
