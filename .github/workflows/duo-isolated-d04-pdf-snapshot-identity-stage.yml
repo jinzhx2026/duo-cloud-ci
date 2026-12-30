@@ -1,0 +1,116 @@
+name: Duo isolated D04 PDF snapshot identity stage
+on:
+  push:
+    branches: [codex/duo-provision-273-ci]
+    paths: ['.github/workflows/duo-isolated-d04-pdf-snapshot-identity-stage.yml']
+permissions: {}
+jobs:
+  fixture:
+    if: github.repository == 'jinzhx2026/duo-cloud-ci' && github.event_name == 'push' && github.ref == 'refs/heads/codex/duo-provision-273-ci' && !github.event.forced && github.event.before == '9718c4117aefa23582dd63394142964c035c5c01' && github.event.head_commit.message == 'Duo isolated D04 PDF snapshot identity stage'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 9
+    steps:
+      - name: Exact private PDF identity pending stage only
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0
+          work=$(mktemp -d)
+          trap 'rm -rf -- "$work"' EXIT
+          git -C "$work" init -q
+          git -C "$work" -c protocol.file.allow=never fetch -q --depth=1 --no-tags https://github.com/jinzhx2026/duo-reader.git 7c41c15b8633cc7214ac4fcccb319d1b4c6ee3a0
+          mkdir "$work/fixtures" "$work/tools"
+          python3 -I -B - "$work" <<'PY'
+          import sys, subprocess, pathlib, hashlib, json
+          root=pathlib.Path(sys.argv[1])
+          commit='7c41c15b8633cc7214ac4fcccb319d1b4c6ee3a0'
+          tree='755e3cd954062f0fb1b034cc67d1154560f909fc'
+          pins={"DuoReader/PDFVolume.swift":"a9cd5506afd1a33c977e4ba1b5cf22297ccbe2d1","DuoReader/CollectionStore.swift":"523db497f38d35e92b6376ee8553f51204928efb","DuoReader/ReadingRecord.swift":"fd912b6e91bb853492c786a1d42407eb2593cd69","DuoReader/ShelfView.swift":"e6eb00a5ad3e8abbb90fa9c5a191d0fcf3ec5284","ci/pdf-sdk273/Harbor-image.pdf.b64":"a9315bb95f0ce00bdfca3b0fb0c101b4c1c921f7","ci/pdf-sdk273/Harbor-text.pdf.b64":"532d45a1b640dbede00ffe57ac5dc92e06dc79ad","ci/pdf-sdk273/check.py":"67cbdc50f54be21770add3a91de9b241046711cd","ci/pdf-two-owned-originals-file-draft/OwnedPDFPairFilesFixture.swift":"c98bea8b33fd829d9f9353ed4ebe54014c0277aa","ci/pdf-two-owned-originals-file-draft/originals.json":"afdffe62b8247c028974ab97a74afed7131a7d02","ci/pdf-reader-descriptor-draft/PDFDescriptorChecks.swift":"510eb0bd77076edadfbee2d3981aa4d7e943ec4e","ci/pdf-reader-descriptor-draft/derive.py":"f749e255af1174f7e70c813a2c1a10acf1cb8a91","ci/pdf-reader-descriptor-apple-host-draft/README.md":"e9dc74abb7713d659242a819b33e1c6c1cb13730","docs/testing/PDF_MIXED_273_CASE.md":"c9e299f905b1dea245d45e5cde8dda5563e8d74c","ci/e02-bundled-envelope-fixture-draft/BundledFixtureEnvelope.swift":"55882ff55eadfaa68068f2fbe6fbdc4b662820e6","ci/d04-txt-snapshot-import-publication-draft/D04FixtureImportTransaction.swift":"1a376dc8d90ca1b96aef4d93c2a02f59fe20e447","ci/d04-txt-snapshot-import-publication-draft/D04FixtureImportChecks.swift":"06d0d843611442b12168f65ece4a784afc5def0b","ci/d04-txt-snapshot-import-publication-draft/recipe.json":"6bbf425b40597abb5c8e9c85296aec7cbb1a944d","ci/d04-txt-snapshot-import-publication-draft/README.md":"a654214223d1ca70b5e49e30fa1afb003e5f7986","ci/d04-pdf-snapshot-identity-stage-draft/recipe.json":"85d569cacadc15846a21bee72573f42840399145","ci/d04-pdf-snapshot-identity-stage-draft/D04PDFIdentityStageChecks.swift":"eaf440b4b2ecb7451a96e964eab975cbf5e71ae6","ci/d04-pdf-snapshot-identity-stage-draft/make_inputs.py":"61c53d282665df769e035dbd627e973c931c601f","ci/d04-pdf-snapshot-identity-stage-draft/D04PDFKitSnapshotReadbackChecks.swift":"4556902f26ca9af2fd5b1a1f3073a9680243cf96","ci/d04-pdf-snapshot-identity-stage-draft/README.md":"7c84f3b5923f621335d52c97dd9dd36d11c1feae"}
+          def git(*args):
+              return subprocess.check_output(['git','-C',str(root),*args],stderr=subprocess.DEVNULL)
+          def blob(b):
+              return hashlib.sha1(b'blob '+str(len(b)).encode()+b'\0'+b).hexdigest()
+          assert git('rev-parse','FETCH_HEAD').strip()==commit.encode()
+          assert git('rev-parse',commit+'^{tree}').strip()==tree.encode()
+          seen={}
+          for entry in git('ls-tree','-r','-z',commit).split(b'\0'):
+              if not entry:continue
+              info,name=entry.split(b'\t',1)
+              mode,typ,sha=info.split()
+              seen[name.decode()]=(mode,typ,sha.decode())
+          assert len(pins)==23
+          for name,sha in pins.items():
+              assert seen[name][1:]==(b'blob',sha) and seen[name][0] in (b'100644',b'100755')
+              raw=git('show',commit+':'+name)
+              assert blob(raw)==sha
+              if name=='ci/d04-pdf-snapshot-identity-stage-draft/D04PDFIdentityStageChecks.swift':
+                  (root/'fixtures'/pathlib.Path(name).name).write_bytes(raw)
+              if name in ['ci/d04-pdf-snapshot-identity-stage-draft/make_inputs.py','ci/pdf-sdk273/Harbor-image.pdf.b64','ci/pdf-sdk273/Harbor-text.pdf.b64']:
+                  (root/'tools'/pathlib.Path(name).name).write_bytes(raw)
+          r=json.loads(git('show',commit+':ci/d04-pdf-snapshot-identity-stage-draft/recipe.json'))
+          tx=r['transaction_overlay']
+          old=git('show',commit+':'+tx['path'])
+          assert blob(old)==tx['before']=='1a376dc8d90ca1b96aef4d93c2a02f59fe20e447' and len(tx['edits'])==8
+          out=old
+          for e in tx['edits']:
+              a,b=e['before'].encode(),e['after'].encode()
+              assert out.count(a)==1
+              out=out.replace(a,b)
+          assert blob(out)==tx['after']=='e598981361d142e541d9cf63d4df41e92640e92f'
+          inv=out
+          for e in reversed(tx['edits']):
+              a,b=e['before'].encode(),e['after'].encode()
+              assert inv.count(b)==1
+              inv=inv.replace(b,a)
+          assert inv==old
+          (root/'fixtures'/'D04FixtureImportTransaction.swift').write_bytes(out)
+          prior=json.loads(git('show',commit+':ci/d04-txt-snapshot-import-publication-draft/recipe.json'))
+          sha=prior['sha_recipe']
+          donor=git('show',commit+':'+sha['donor']).decode()
+          assert donor.count(sha['start'])==1 and donor.count(sha['end'])==1
+          method=donor[donor.index(sha['start']):donor.index(sha['end'])]
+          assert blob(method.encode())==sha['method_blob']
+          digest=(sha['prefix']+method+sha['suffix']).encode()
+          assert blob(digest)=='ee1785376dfcbb67d1c1d9bf39a41fac3d1f08f7'
+          (root/'fixtures'/'D04FixtureSHA.swift').write_bytes(digest)
+          assert len(list((root/'fixtures').iterdir()))==3
+          # Apple companion is pinned but intentionally NOT compiled or run.
+          print('PIN_OK total=23 selected=3 fd_inverse=8 PDFKIT=NOT_RUN')
+          PY
+          python3 -I -B "$work/tools/make_inputs.py" "$work/tools/Harbor-image.pdf.b64" "$work/tools/Harbor-text.pdf.b64" "$work/data"
+          sha256sum "$work/data/"*.pdf >"$work/sha-before"
+          docker pull docker.io/library/swift@sha256:dea1cda968f50709f8a40d68efc84248c2402a12ec03bf2b0ca76cbafc939a39 >/dev/null
+          timeout 210s docker run --rm --network=none --read-only --cap-drop=ALL --security-opt=no-new-privileges --user "$(id -u):$(id -g)" --tmpfs /tmp:rw,nosuid,nodev,exec,size=512m --mount "type=bind,source=$work/fixtures,target=/fixtures,readonly" --mount "type=bind,source=$work/data,target=/data,readonly" --workdir /fixtures docker.io/library/swift@sha256:dea1cda968f50709f8a40d68efc84248c2402a12ec03bf2b0ca76cbafc939a39 /bin/bash -ceu '
+            umask 077
+            private_home=$(mktemp -d /tmp/d04pdfhome.XXXXXX)
+            chmod 700 "$private_home"
+            export HOME="$private_home" XDG_CONFIG_HOME="$private_home/config" TMPDIR=/tmp
+            swiftc --version >/tmp/version
+            grep -q "Swift version 6.4.3" /tmp/version
+            echo SWIFT_VERSION_OK
+            if timeout 110s swiftc -swift-version 5 -parse-as-library -module-cache-path /tmp/module-cache D04FixtureImportTransaction.swift D04FixtureSHA.swift D04PDFIdentityStageChecks.swift -o /tmp/fixture >/tmp/compile.out 2>/tmp/compile.err; then
+              echo COMPILE_OK
+            else
+              rc=$?
+              echo "COMPILE_FAIL rc=$rc"
+              grep -E "^(D04FixtureImportTransaction|D04FixtureSHA|D04PDFIdentityStageChecks)\\.swift:[0-9]+:[0-9]+: error:" /tmp/compile.err | cut -d: -f1-3 | sort -u | head -n 16 || true
+              exit "$rc"
+            fi
+            ulimit -c 0
+            set +e
+            timeout 45s /tmp/fixture /data/image.pdf /data/text.pdf >/tmp/fixture.out 2>/tmp/fixture.err
+            rc=$?
+            set -e
+            if [ "$rc" != 0 ]; then
+              grep -Ex "D04_PDF_IDENTITY_STAGE (inputs|twoPending|wrongIdentity|sameBytes|shortRead|collision|membership|symlink|complete)|D04_PDF_IDENTITY_FAIL code=(fresh|stat|args|inputs|candidate|stageA|replace|delayed|stageB|readback|pendingOnly|oneUse|wrongDigest|wrongClass|mutation|mutatedDigest|noStage|sameRename|sameInode|truncate|shortAccepted|shortClass|short|collision|collisionBytes|collisionMembers|collisionReopen|membership|newMembership|symlinkSetup|symlinkAccepted|symlinkClass|symlink|originals)" /tmp/fixture.out | head -n 10 || true
+              echo "FIXTURE_FAIL rc=$rc"
+              exit "$rc"
+            fi
+            { printf "D04_PDF_IDENTITY_STAGE %s\\n" inputs twoPending wrongIdentity sameBytes shortRead collision membership symlink complete; printf "%s\\n" D04_PDF_STAGED_IDENTITY_ONLY_OK; } >/tmp/expected
+            cmp -s /tmp/expected /tmp/fixture.out
+            test ! -s /tmp/fixture.err
+            cat /tmp/expected
+          '
+          sha256sum -c "$work/sha-before" >/dev/null
+          echo 'VERIFY_UNCHANGED synthetic_files=2 PDFKIT=NOT_RUN catalog=NOT_RUN'
