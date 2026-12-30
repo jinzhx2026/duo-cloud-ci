@@ -1,0 +1,80 @@
+name: Duo isolated PDF optical PTS gate
+on:
+  push:
+    branches: [codex/duo-provision-273-ci]
+    paths: [.github/workflows/duo-isolated-pdf-optical-pts.yml]
+permissions: {}
+concurrency:
+  group: duo-isolated-pdf-optical-pts
+  cancel-in-progress: false
+jobs:
+  pts-gate:
+    if: >-
+      github.repository == 'jinzhx2026/duo-cloud-ci' && github.event.repository.private == false &&
+      github.ref == 'refs/heads/codex/duo-provision-273-ci' && github.run_attempt == '1' &&
+      github.event.created == false && github.event.deleted == false && github.event.forced == false &&
+      github.event.before == '2b9062b8b4fcbe5f821b41ecd0b2ee1d7312b8cc' && github.event.head_commit.message == 'Run isolated PDF optical PTS controls'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - name: Test pinned synthetic PTS rows only
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          unset GH_TOKEN GITHUB_TOKEN PYTHONPATH PYTHONHOME || :
+          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+          t=$(mktemp -d)
+          stage=FETCH
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_PDF_PTS stage=%s result=FAIL\n" "$stage"; fi; rm -rf -- "$t"; exit "$rc"' EXIT
+          cd "$t"
+          test "$(uname -m)" = x86_64
+          git init -q source
+          timeout 80s git -C source -c credential.helper= fetch -q --no-tags --depth=1 https://github.com/jinzhx2026/duo-reader.git 646f68dabcd2cfb094f78b52468d680e7b3e5a2c > fetch.log 2>&1
+          stage=PIN
+          mkdir fixture
+          timeout 20s python3 -I -B - > pin.log 2>&1 <<'PY'
+          import hashlib, subprocess
+          from pathlib import Path
+          commit='646f68dabcd2cfb094f78b52468d680e7b3e5a2c'
+          def git(*args):
+              return subprocess.check_output(['git','--no-replace-objects','-C','source',*args])
+          def blob(data):
+              return hashlib.sha1(b'blob '+str(len(data)).encode()+b'\0'+data).hexdigest()
+          assert git('rev-parse',commit+'^{commit}').strip().decode()==commit
+          assert git('rev-parse',commit+'^{tree}').strip().decode()=='18369b8faf8f71873e6b3575e39dfe693282a827'
+          p='ci/pdf-dual-cold-original-optical-draft/'
+          pins={'optical_gate.py':'a4c7643f304ee701e2b9e021e7d6f2192f24dd23','test_optical_gate.py':'109e5aa4dacd7186b7ac812ea64069bb2ce62b67','recipe.json':'3185b35ec1afe94caf49cba25029455e886e80a4','README.md':'cf975c5288292b5b4b70ba9ac433235696f5fae3'}
+          for name, h in pins.items():
+              spec=commit+':'+p+name
+              assert git('rev-parse',spec).strip().decode()==h
+              assert git('cat-file','-t',h).strip()==b'blob'
+              data=git('show',spec)
+              assert blob(data)==h
+              if name.endswith('.py'):
+                  (Path('fixture')/name).write_bytes(data)
+          PY
+          printf 'DUO_PDF_PTS stage=PIN result=PASS source_inputs=4\n'
+          stage=TEST
+          timeout 20s python3 -I -B - > test.log 2>&1 <<'PY'
+          import importlib.util, io, pathlib, sys, unittest
+          from pathlib import Path
+          fixture=Path('fixture').resolve(strict=True)
+          for name in ('optical_gate','test_optical_gate'):
+              path=fixture/(name+'.py')
+              spec=importlib.util.spec_from_file_location(name,path)
+              module=importlib.util.module_from_spec(spec)
+              sys.modules[name]=module
+              spec.loader.exec_module(module)
+          tests=sys.modules['test_optical_gate']
+          names={'test_positive','test_missing','test_wrong_digest','test_overlap','test_wrong_clip','test_nonmonotonic','test_gap_inside','test_idle_gap_outside','test_incomplete'}
+          normal=unittest.defaultTestLoader.loadTestsFromTestCase(tests.Gate)
+          assert {test._testMethodName for test in normal}==names
+          result=unittest.TextTestRunner(stream=io.StringIO()).run(normal)
+          assert result.wasSuccessful() and result.testsRun==9 and not result.skipped and not result.expectedFailures and not result.unexpectedSuccesses
+          gate=sys.modules['optical_gate']
+          assert gate.admit(*tests.case())=='PDF_OPTICAL_PTS_WINDOW_GATE_ONLY_OK'
+          print('PDF_OPTICAL_PTS_WINDOW_GATE_ONLY_OK')
+          PY
+          test "$(cat test.log)" = 'PDF_OPTICAL_PTS_WINDOW_GATE_ONLY_OK'
+          printf 'DUO_PDF_PTS stage=TEST result=PASS controls=9 scope=SYNTHETIC_PTS_ONLY\n'
