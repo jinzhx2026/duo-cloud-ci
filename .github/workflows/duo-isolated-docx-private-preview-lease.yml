@@ -1,0 +1,119 @@
+name: Duo isolated DOCX private preview request lease
+on:
+  push:
+    branches: [codex/duo-provision-273-ci]
+    paths: [.github/workflows/duo-isolated-docx-private-preview-lease.yml]
+permissions: {}
+concurrency:
+  group: duo-isolated-docx-private-preview-lease
+  cancel-in-progress: false
+jobs:
+  word-lease:
+    if: >-
+      github.repository == 'jinzhx2026/duo-cloud-ci' && github.event.repository.private == false &&
+      github.ref == 'refs/heads/codex/duo-provision-273-ci' && github.run_attempt == '1' &&
+      github.event.created == false && github.event.deleted == false && github.event.forced == false &&
+      github.event.before == 'a292ecaf41da5bcd6075cf55067dec16c49a0153' && github.event.head_commit.message == 'Run isolated DOCX private preview request lease'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 9
+    steps:
+      - name: Test actual private copies and requested mode isolation
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          unset GH_TOKEN GITHUB_TOKEN || :
+          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+          t=$(mktemp -d)
+          stage=FETCH
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_WORD_PREVIEW_LEASE stage=%s result=FAIL\n" "$stage"; fi; rm -rf -- "$t"; exit "$rc"' EXIT
+          cd "$t"
+          test "$(uname -m)" = x86_64
+          git init -q source
+          timeout 80s git -C source -c credential.helper= fetch -q --no-tags --depth=1 https://github.com/jinzhx2026/duo-reader.git 4b0f10cbe5053ab1e9e64aeb88c896b106066dd0 60dfe98c177fb9ac88e89df405a071d82bfcda37 >fetch.log 2>&1
+          mkdir scripts inputs
+          stage=PIN
+          timeout 25s python3 -I -B - >pin.log 2>&1 <<'PY'
+          from pathlib import Path
+          import hashlib,subprocess
+          commit='4b0f10cbe5053ab1e9e64aeb88c896b106066dd0'
+          def git(*a):return subprocess.check_output(['git','--no-replace-objects','-C','source',*a])
+          def blob(b):return hashlib.sha1(b'blob '+str(len(b)).encode()+b'\0'+b).hexdigest()
+          assert git('rev-parse',commit+'^{commit}').strip().decode()==commit
+          assert git('rev-parse',commit+'^{tree}').strip().decode()=='f1443be710a2ee1fb61af52d3ddcc2588ca23ef8'
+          p='ci/docx-private-preview-lease-draft/'
+          pins={'prepare.py':'3dc30db9adcdabc76c9e476622f0d6c29ecbd410','WordPrivatePreviewLease.swift':'52f3c3e1eaa91917c7d9c6f5c0cf65d60a42dbea','WordPrivatePreviewFixtures.swift':'74a2c9630d5f9791ac369118f9c395205281012a','README.md':'9eb899e1ecd89ad1d1e182099e35424a2d4a428d'}
+          for name,h in pins.items():
+              spec=commit+':'+p+name
+              assert git('rev-parse',spec).strip().decode()==h
+              assert git('cat-file','-t',h).strip()==b'blob'
+              b=git('show',spec)
+              assert blob(b)==h
+              if name.endswith('.py'):(Path('scripts')/name).write_bytes(b)
+              if name.endswith('.swift'):(Path('inputs')/name).write_bytes(b)
+          PY
+          printf 'DUO_WORD_PREVIEW_LEASE stage=PIN result=PASS source_inputs=4\n'
+          stage=PREPARE
+          timeout 25s python3 -I -B scripts/prepare.py "$PWD/source" "$PWD/inputs/originals" >prepare.log 2>&1
+          test "$(cat prepare.log)" = 'DOCX PRIVATE PREVIEW INPUTS VERIFIED'
+          printf 'DUO_WORD_PREVIEW_LEASE stage=PREPARE result=PASS original_fixtures=2 stock_pins=5\n'
+          stage=IMAGE
+          image=docker.io/library/swift@sha256:dea1cda968f50709f8a40d68efc84248c2402a12ec03bf2b0ca76cbafc939a39
+          timeout 160s docker pull -q "$image" >image.log 2>&1
+          stage=ISOLATED
+          timeout 150s docker run --rm -i --pull=never --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges --user "$(id -u):$(id -g)" \
+            --tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777,size=256m \
+            --mount "type=bind,src=$PWD/inputs,dst=/inputs,readonly" --workdir /inputs \
+            -e HOME=/tmp -e CLANG_MODULE_CACHE_PATH=/tmp/module-cache "$image" /bin/bash -se <<'SWIFT'
+          set -euo pipefail
+          umask 077
+          stage=VERSION
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_WORD_PREVIEW_LEASE stage=%s result=FAIL\n" "$stage"; fi; exit "$rc"' EXIT
+          test "$(uname -m)" = x86_64
+          swiftc --version > /tmp/toolchain
+          grep -Eq 'Swift version 6\.4\.3([[:space:]]|$)' /tmp/toolchain
+          grep -Eq '^Target: x86_64-.*linux' /tmp/toolchain
+          test -x /usr/bin/sha256sum
+          printf 'DUO_WORD_PREVIEW_LEASE stage=VERSION result=PASS swift=6.4.3 platform=linux-x86_64\n'
+          stage=COMPILE
+          mkdir -m 700 /tmp/module-cache
+          rc=0
+          timeout 70s swiftc -swift-version 5 -module-cache-path /tmp/module-cache /inputs/WordPrivatePreviewLease.swift /inputs/WordPrivatePreviewFixtures.swift -o /tmp/word-lease >/tmp/compile.log 2>&1 || rc=$?
+          if [ "$rc" -ne 0 ]; then
+            LC_ALL=C awk 'match($0,/WordPrivatePreview(Lease|Fixtures)\.swift:[0-9]+(:[0-9]+)?: error:/) {
+              loc=substr($0,RSTART,RLENGTH); sub(/: error:$/,"",loc); if (!(loc in seen) && n<8) {seen[loc]=1;n++;print "DUO_WORD_PREVIEW_LEASE compiler_location=" loc}
+            }' /tmp/compile.log
+            printf 'DUO_WORD_PREVIEW_LEASE compiler_exit=%s\n' "$rc"; exit "$rc"
+          fi
+          printf 'DUO_WORD_PREVIEW_LEASE stage=COMPILE result=PASS\n'
+          stage=SEED
+          root=$(mktemp -d /tmp/duo-word-preview.XXXXXXXX)
+          mkdir -m 700 "$root/originals" "$root/previews"
+          a=8a6e7e279d6d803a0f7868331c584555ce6e117acf2bb7e181f1dbaa28b4cde2
+          b=19298706a99364aadbf2e10d048d9b1e1f50d433162f6dd41b38b04c7b06d486
+          for id in "$a" "$b"; do
+            install -m 600 "/inputs/originals/$id.docx" "$root/originals/$id.docx"
+            test "$(sha256sum "$root/originals/$id.docx" | cut -d' ' -f1)" = "$id"
+            cmp -s "/inputs/originals/$id.docx" "$root/originals/$id.docx"
+          done
+          ai=$(stat -c '%d:%i' "$root/originals/$a.docx")
+          bi=$(stat -c '%d:%i' "$root/originals/$b.docx")
+          test "$ai" != "$bi"
+          stage=EXECUTE
+          rc=0
+          timeout 35s /tmp/word-lease "$root" >/tmp/execute.log 2>&1 || rc=$?
+          if [ "$rc" -ne 0 ]; then printf 'DUO_WORD_PREVIEW_LEASE fixture_exit=%s\n' "$rc"; exit "$rc"; fi
+          test "$(cat /tmp/execute.log)" = 'DOCX_PRIVATE_PREVIEW_REQUEST_LEASE_FIXTURE_ONLY_OK controls=30'
+          printf 'DUO_WORD_PREVIEW_LEASE stage=EXECUTE result=PASS controls=30 scope=REAL_PRIVATE_COPY_AND_SYNTHETIC_REQUEST_ONLY\n'
+          stage=VERIFY_UNCHANGED
+          test "$(stat -c '%d:%i' "$root/originals/$a.docx")" = "$ai"
+          test "$(stat -c '%d:%i' "$root/originals/$b.docx")" = "$bi"
+          for id in "$a" "$b"; do
+            test "$(sha256sum "$root/originals/$id.docx" | cut -d' ' -f1)" = "$id"
+            cmp -s "/inputs/originals/$id.docx" "$root/originals/$id.docx"
+          done
+          test "$(find "$root/previews" -mindepth 1 -maxdepth 1 -printf x | wc -c)" = 0
+          test "$(find "$root/originals" -mindepth 1 -maxdepth 1 -printf x | wc -c)" = 2
+          printf 'DUO_WORD_PREVIEW_LEASE stage=VERIFY_UNCHANGED result=PASS originals=2 preview_copies=0\n'
+          SWIFT
