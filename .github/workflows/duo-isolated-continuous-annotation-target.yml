@@ -1,0 +1,121 @@
+name: Duo isolated exact continuous annotation target
+on:
+  push:
+    branches: [codex/duo-provision-273-ci]
+    paths: [.github/workflows/duo-isolated-continuous-annotation-target.yml]
+permissions: {}
+concurrency:
+  group: duo-isolated-continuous-annotation-target
+  cancel-in-progress: false
+jobs:
+  continuous-annotation:
+    if: >-
+      github.repository == 'jinzhx2026/duo-cloud-ci' && github.event.repository.private == false &&
+      github.ref == 'refs/heads/codex/duo-provision-273-ci' && github.run_attempt == '1' &&
+      github.event.created == false && github.event.deleted == false && github.event.forced == false &&
+      github.event.before == '8369f77d8e903a923c63a7ff28e0e5db1e922d15' && github.event.head_commit.message == 'Run isolated exact continuous annotation target'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Test exact existing original continuous annotation transaction
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          unset GH_TOKEN GITHUB_TOKEN || :
+          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+          t=$(mktemp -d)
+          stage=FETCH
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_CONTINUOUS_TARGET stage=%s result=FAIL\n" "$stage"; fi; rm -rf -- "$t"; exit "$rc"' EXIT
+          cd "$t"
+          test "$(uname -m)" = x86_64
+          git init -q source
+          timeout 100s git -C source -c credential.helper= fetch -q --no-tags --depth=1 https://github.com/jinzhx2026/duo-reader.git 68f1190ebac96461bacaca6a6adf2c6bc4e0da08 >fetch.log 2>&1
+          mkdir fixtures
+          stage=PIN
+          timeout 25s python3 -I -B - >pin.log 2>&1 <<'PY'
+          from pathlib import Path
+          import hashlib,json,subprocess
+          commit='68f1190ebac96461bacaca6a6adf2c6bc4e0da08'
+          def git(*a):
+              return subprocess.check_output(['git','-C','source',*a])
+          def blob(b):
+              return hashlib.sha1(b'blob '+str(len(b)).encode()+b'\0'+b).hexdigest()
+          assert git('rev-parse',commit+'^{commit}').decode().strip()==commit
+          def get(p,h):
+              q=commit+':'+p
+              assert git('rev-parse',q).decode().strip()==h
+              assert git('cat-file','-t',h).strip()==b'blob'
+              b=git('show',q)
+              assert blob(b)==h
+              return b
+          def change(b,s):
+              assert blob(b)==s['input_sha']
+              start=b
+              for e in s['edits']:
+                  a,z=e['before'].encode(),e['after'].encode()
+                  assert a and z and b.count(a)==1
+                  b=b.replace(a,z,1)
+              assert blob(b)==s['output_sha']
+              reverse=b
+              for e in reversed(s['edits']):
+                  a,z=e['before'].encode(),e['after'].encode()
+                  assert reverse.count(z)==1
+                  reverse=reverse.replace(z,a,1)
+              assert reverse==start
+              return b
+          import os
+          p='ci/continuous-note-range-ordered-draft/'
+          stock=get('DuoReader/ReadingRecord.swift','fd912b6e91bb853492c786a1d42407eb2593cd69')
+          patch=get(p+'continuous-note-range-after-second-batch.patch','fbca260d9199dbfe2406f8b469b6e460340dbfc9')
+          get(p+'README.md','432f71b601104da53c27577da83d5017288815de')
+          target=Path('patchwork/DuoReader/ReadingRecord.swift')
+          target.parent.mkdir(parents=True)
+          target.write_bytes(stock)
+          def apply(*args):
+              return subprocess.check_output(['git','apply','--include=DuoReader/ReadingRecord.swift',*args,'-'],cwd='patchwork',input=patch,stderr=subprocess.PIPE)
+          assert apply('--numstat').decode().strip().split('\t')[-1]=='DuoReader/ReadingRecord.swift'
+          apply('--check','--whitespace=error')
+          apply('--whitespace=error')
+          post=target.read_bytes()
+          assert blob(post)=='dfcc57053744378ae0ae18ecccbe2a9a58084f5b'
+          apply('-R','--check')
+          apply('-R')
+          assert target.read_bytes()==stock
+          (Path('fixtures')/'ReadingRecord.swift').write_bytes(post)
+          (Path('fixtures')/'ReaderLayout.swift').write_bytes(get('DuoReader/ReaderLayout.swift','4672ad29ff316274d0978520928bb2db875239a4'))
+          (Path('fixtures')/'ReadingWindow.swift').write_bytes(get('DuoReader/ReadingWindow.swift','df8464470469fd4fa812c326450d657ce5c6f25c'))
+          (Path('fixtures')/'AnnotationTargetTests.swift').write_bytes(get('ci/continuous-note-range-draft/AnnotationTargetTests.swift','3ce510e8187e37d30b29157ba57ecc7e6c3efdba'))
+          PY
+          printf 'DUO_CONTINUOUS_TARGET stage=PIN result=PASS compile_units=4 exact_patch_reverse=1 source_pins=6\n'
+          stage=IMAGE
+          image=docker.io/library/swift@sha256:dea1cda968f50709f8a40d68efc84248c2402a12ec03bf2b0ca76cbafc939a39
+          timeout 160s docker pull -q "$image" >image.log 2>&1
+          stage=ISOLATED
+          timeout 175s docker run --rm -i --pull=never --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges --user "$(id -u):$(id -g)" \
+            --tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777,size=512m \
+            --mount "type=bind,src=$PWD/fixtures,dst=/fixtures,readonly" --workdir /fixtures \
+            -e HOME=/tmp -e CLANG_MODULE_CACHE_PATH=/tmp/module-cache "$image" /bin/bash -se <<'SWIFT'
+          set -euo pipefail
+          stage=VERSION
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_CONTINUOUS_TARGET stage=%s result=FAIL\n" "$stage"; fi; exit "$rc"' EXIT
+          test "$(uname -m)" = x86_64
+          swiftc --version > /tmp/toolchain
+          grep -Eq 'Swift version 6\.4\.3([[:space:]]|$)' /tmp/toolchain
+          grep -Eq '^Target: x86_64-.*linux' /tmp/toolchain
+          printf 'DUO_CONTINUOUS_TARGET stage=VERSION swift=6.4.3 platform=linux-x86_64 result=PASS\n'
+          stage=COMPILE
+          timeout 110s swiftc -swift-version 5 -parse-as-library -module-cache-path /tmp/module-cache ReaderLayout.swift ReadingWindow.swift ReadingRecord.swift AnnotationTargetTests.swift -o /tmp/fixed-fixture > /tmp/compile.log 2>&1
+          printf 'DUO_CONTINUOUS_TARGET stage=COMPILE result=PASS\n'
+          stage=FIXTURE
+          rc=0
+          timeout 25s /tmp/fixed-fixture > /tmp/output.log 2>&1 || rc=$?
+          if [ "$rc" -ne 0 ]; then
+            grep -Eo '[A-Za-z0-9_]+\.swift:[0-9]+' /tmp/output.log | sort -u | head -8 || :
+            printf 'DUO_CONTINUOUS_TARGET fixture_exit=%s\n' "$rc"
+            exit "$rc"
+          fi
+          test "$(cat /tmp/output.log)" = "Exact continuous annotation transaction passed: graphemes, duplicates, source separators, persistence and long paragraph"
+          printf 'DUO_CONTINUOUS_TARGET stage=FIXTURE result=PASS scope=ACTUAL_ANNOTATION_TARGET_AND_ISOLATED_SAME_PROCESS_PREFS_ONLY\n'
+          SWIFT
