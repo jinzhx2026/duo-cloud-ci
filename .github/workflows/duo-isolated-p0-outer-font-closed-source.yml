@@ -1,0 +1,97 @@
+name: Isolated P0 outer font closed guard source only
+on:
+  push:
+    branches: [codex/duo-provision-273-ci]
+    paths: ['.github/workflows/duo-isolated-p0-outer-font-closed-source.yml']
+permissions: {}
+jobs:
+  source-only:
+    if: github.repository == 'jinzhx2026/duo-cloud-ci' && github.event.repository.private == false && github.run_attempt == '1' && github.event.before == '5edc9f59cdf94f29377637605d9c78f1fd57117c' && github.event.head_commit.message == 'Run isolated P0 outer font closed guard source replay'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - name: Exact public P0 source replay
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          unset GH_TOKEN GITHUB_TOKEN || :
+          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+          scratch="$(mktemp -d "${RUNNER_TEMP}/p0-font-src.XXXXXXXX")"
+          trap 'rm -rf -- "$scratch"' EXIT
+          cd "$scratch"
+          git init -q source
+          timeout 90 git -C source -c credential.helper= -c core.hooksPath=/dev/null -c protocol.file.allow=never -c protocol.ext.allow=never fetch -q --depth=1 --no-tags https://github.com/jinzhx2026/duo-reader.git 4e2f131d644d78595d7b08721967313c3947a9e7
+          timeout 120 /usr/bin/python3 -I -B - <<'PY'
+          import ast, hashlib, json, subprocess
+          c='4e2f131d644d78595d7b08721967313c3947a9e7'
+          def need(v,msg):
+              if not v: raise ValueError(msg)
+          def git(*a): return subprocess.check_output(['git','-C','source',*a],timeout=10)
+          def blob(b): return hashlib.sha1(b'blob '+str(len(b)).encode()+b'\0'+b).hexdigest()
+          need(git('rev-parse',c+'^{commit}').decode().strip()==c,'commit')
+          need(git('rev-parse',c+'^{tree}').decode().strip()=='cc3689006b2d3677d234ed7e7caddfbdbb3f2970','tree')
+          def get(p,h):
+              q=c+':'+p
+              need(git('rev-parse',q).decode().strip()==h and git('cat-file','-t',h).strip()==b'blob','pin')
+              b=git('show',q); need(blob(b)==h,'blob bytes'); return b
+          def apply(raw,edits,out):
+              before=raw; pairs=[]
+              for e in edits:
+                  a,z=(e['before'],e['after']) if isinstance(e,dict) else e
+                  a,z=a.encode(),z.encode(); pairs.append((a,z))
+                  need(a and z and raw.count(a)==1,'forward')
+                  raw=raw.replace(a,z,1)
+              need(blob(raw)==out,'after')
+              inverse=raw
+              for a,z in reversed(pairs):
+                  need(inverse.count(z)==1,'inverse')
+                  inverse=inverse.replace(z,a,1)
+              need(inverse==before,'roundtrip')
+              return raw
+          d='ci/p0-page2-font-closed-guard-draft/'
+          r=json.loads(get(d+'recipe.json','c17f8326905c3de67611a64ed2a422c25cb7bd18'))
+          get(d+'README.md','f1cd212bdf1b124d1510158fe0bbd4c6b5cf835b')
+          need(r['scope']=='DORMANT_P0_FONT_OUTER_NATIVE_CLOSED_GUARD_ONLY','scope')
+          need(len(r['pins'])==14,'pin count')
+          raw={p:get(p,h) for p,h in r['pins'].items()}
+          prior=r['prior']; q=json.loads(raw[prior['recipe']])
+          swift='DuoReaderUITests/ShelfAtlasTests.swift'; rec='ci/record_shelf76.py'
+          need(set(q)=={swift,rec} and q[swift]['baseBlob']==r['pins'][swift] and q[rec]['baseBlob']==r['pins'][rec],'prior')
+          need(len(q[swift]['replacements'])==5 and len(q[rec]['replacements'])==4,'prior edits')
+          s=apply(raw[swift],q[swift]['replacements'],'67c86b713a20fc966d5b952bcea877505861cd84')
+          a=apply(raw[rec],q[rec]['replacements'],'909dfdf860f9eb5a6fab5b5cb68c3779f60ae01a')
+          need(r['path']==swift and r['input_sha']==blob(s) and len(r['edits'])==4,'selected exact')
+          final=apply(s,r['edits'],'e97f4ae4d898a41338250c255f2d6e736bbf74a6')
+          need(r['output_sha']==blob(final),'output')
+          need(r['selector']=='DuoReaderUITests/ShelfAtlasTests/testShelfPage2FontOuter()' and r['flags']==['SHELF76','P0_P2_FONT_OUTER','HAS_XCUI_HINGE'] and r['clip']=='p0-font-cover','case')
+          checks=['#if P0_P2_FONT_OUTER','func testShelfPage2FontOuter() throws','func requireFontClosed(_ stage: String) throws','let hinge = try XCTUnwrap(XCUIDevice.shared.hinge, "\\(stage): native Duo hinge unavailable")','guard angle.isFinite && abs(angle) <= 0.05 else','if fontOuterOnly { try requireFontClosed("入馆前") }','try verifyFontCheckpoint("字号调整前")','try verifyFontCheckpoint("录制就绪后")','try verifyFontCheckpoint("字号调整后")','try requireFontClosed("录制结束后")','NSPredicate(format: "value == %@", "第 2 页")','NSPredicate(format: "label == %@", "回信地址")','XCTAssertEqual(title.count, 1, stage)','XCTAssertEqual(old, "20", "需要默认字号 20 磅")','NSPredicate(format: "value == %@", "22")','let sentence = "雾港的最后一班渡船刚走，栈桥上只剩下替人看行李的老陈。"']
+          for q in checks: need(final.count(q.encode())==1,'exact source predicate')
+          need(final.count(b'hinge.angle =')==s.count(b'hinge.angle ='),'no pose injection')
+          need(final.count(b'func testShelfColdReopenPage2()')==1,'cold separate')
+          corpus=raw['DuoReader/LibraryTexts.swift'].decode()
+          need(corpus.count(r['original']['heading']+'\\n\\n'+r['original']['sentence'])==1,'corpus')
+          need(r['original']['globalFixedPoints']=='desk.points 20→22' and r['original']['pageIndex']==1,'original')
+          need(b'@AppStorage("desk.points") private var points = 20' in raw['DuoReader/ReaderScreen.swift'],'global fixed setting')
+          def selector(b):
+              nodes=[n for n in ast.parse(b).body if isinstance(n,ast.FunctionDef) and n.name=='selected_clips']
+              need(len(nodes)==1,'selector function')
+              env={'require':need,'NAMES':('01-enter','02-book','03-turn76')}
+              exec(compile(ast.Module(body=nodes,type_ignores=[]),'<selector-only>','exec'),env)
+              return env['selected_clips']
+          old,new=selector(raw[rec]),selector(a)
+          prefix='-only-testing:DuoReaderUITests/ShelfAtlasTests/'
+          names=['testShelfInnerFirstOpen','testShelfNaturalOpen','testShelfPaperLandings','testShelfPaperStack','testShelfInnerAtlasPage2','testShelfHalfFoldPage2','testShelfFoldPage2','testShelfUnfoldPage2','testShelfRibbonCloseup','testShelfRibbonMaterialAudit','testShelfReopenPage2','testShelfColdReopenPage2','testShelfTurn76']
+          for name in names: need(old([prefix+name])==new([prefix+name]),'existing selector')
+          chosen=prefix+'testShelfPage2FontOuter'
+          need(new([chosen])==('p0-font-cover',),'new selector')
+          for args in ([],[prefix+'testShelfFake'],[chosen,chosen],[chosen,prefix+names[0]]):
+              try: new(args)
+              except ValueError: pass
+              else: raise ValueError('ambiguous selector')
+          case=raw['ci/p0-page2-font-unfold-draft/outer_case.py']
+          tree=ast.parse(case)
+          const={n.targets[0].id:ast.literal_eval(n.value) for n in tree.body if isinstance(n,ast.Assign) and len(n.targets)==1 and isinstance(n.targets[0],ast.Name) and n.targets[0].id in {'target','case','clip'}}
+          need(const=={'target':'DuoReaderUITests','case':'ShelfAtlasTests/testShelfPage2FontOuter','clip':'p0-font-cover'},'exact parser binding')
+          print('P0_OUTER_FONT_CLOSED_SOURCE_ONLY_OK pins=14 prior_edits=9 guard_edits=4 predicates=16 old_selectors=13 rejected=4 font=20_TO_22 NATIVE=NOT_RUN')
+          PY
