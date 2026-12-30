@@ -1,0 +1,207 @@
+name: Duo isolated EPUB8 cold stock record
+on:
+  push:
+    branches: [codex/duo-provision-273-ci]
+    paths: [.github/workflows/duo-isolated-epub8-cold-stock-record.yml]
+permissions: {}
+concurrency:
+  group: duo-isolated-epub8-cold-stock-record
+  cancel-in-progress: false
+jobs:
+  epub8-cold-stock-record:
+    if: >-
+      github.repository == 'jinzhx2026/duo-cloud-ci' && github.event.repository.private == false &&
+      github.ref == 'refs/heads/codex/duo-provision-273-ci' && github.run_attempt == '1' &&
+      github.event.created == false && github.event.deleted == false && github.event.forced == false &&
+      github.event.before == 'dac53b58a0beb162b8751fba28ee803158d06cc7' && github.event.head_commit.message == 'Run isolated EPUB8 cold stock record'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 14
+    steps:
+      - name: Test exact actual EPUB source and stock record across two processes
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          unset GH_TOKEN GITHUB_TOKEN || :
+          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+          t=$(mktemp -d)
+          stage=FETCH
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_EPUB8_COLD_STOCK stage=%s result=FAIL\n" "$stage"; fi; rm -rf -- "$t"; exit "$rc"' EXIT
+          cd "$t"
+          test "$(uname -m)" = x86_64
+          git init -q source
+          timeout 80s git -C source -c credential.helper= fetch -q --no-tags --depth=1 https://github.com/jinzhx2026/duo-reader.git 0246f744fd5b1be967f16a7f12580e1fd24ab4c7 5442197b82411cfd2385ca0fa7840f3857349dd3 8f182df4169813a3aa14f458db517ccbfd580d1e 119fda1ac758e855f37d312f0d2a3042d6fc860e 31f5bc3daa133db326fa7ae09b590c89b1a4eea2 >fetch.log 2>&1
+          stage=DEPENDENCY
+          git init -q upstream
+          timeout 80s git -C upstream -c credential.helper= fetch -q --no-tags --depth=1 https://github.com/weichsel/ZIPFoundation.git refs/tags/0.9.19 >dependency.log 2>&1
+          test "$(git --no-replace-objects -C upstream rev-parse 'FETCH_HEAD^{commit}')" = 02b6abe5f6eef7e3cbd5f247c5cc24e246efcfe0
+          test "$(git --no-replace-objects -C upstream rev-parse 'FETCH_HEAD^{tree}')" = c9636773a59ac51af7aa84f4ec18f050f716a56a
+          printf 'DUO_EPUB8_COLD_STOCK stage=DEPENDENCY result=PASS version=0.9.19\n'
+          mkdir scripts cold-scripts
+          stage=PIN
+          timeout 25s python3 -I -B - >pin.log 2>&1 <<'PY'
+          from pathlib import Path
+          import hashlib,subprocess
+          commit='0246f744fd5b1be967f16a7f12580e1fd24ab4c7'
+          def git(*a):
+              return subprocess.check_output(['git','--no-replace-objects','-C','source',*a])
+          def blob(b):
+              return hashlib.sha1(b'blob '+str(len(b)).encode()+b'\0'+b).hexdigest()
+          assert git('rev-parse',commit+'^{commit}').decode().strip()==commit
+          assert git('rev-parse',commit+'^{tree}').decode().strip()=='1a312a51cd87c5a00c820e0de1872663e4f2efcd'
+          p='ci/d04-strict-epub-admission-draft/'
+          pins={'prepare.py':'cf612a099ab73892e7aaf50a5a2f73adfc25f94d','StrictCopiedEPUBAdmissionChecks.swift':'4c1ffdb0fa07d0a7e457eebd72be3b027fd2041c','recipe.json':'e286447df4e91bb3108f31e01553e77f585a78fb','README.md':'74c770d749ca1feed5edb9dcee77efcf3d8db03a'}
+          for q,h in pins.items():
+              spec=commit+':'+p+q
+              assert git('rev-parse',spec).decode().strip()==h
+              assert git('cat-file','-t',h).strip()==b'blob'
+              b=git('show',spec)
+              assert blob(b)==h
+              if q!='README.md': (Path('scripts')/q).write_bytes(b)
+          compat='8f182df4169813a3aa14f458db517ccbfd580d1e'
+          assert git('rev-parse',compat+'^{commit}').decode().strip()==compat
+          assert git('rev-parse',compat+'^{tree}').decode().strip()=='cc0c7513a5964882289463148abfedecad87489f'
+          p='ci/d04-epub-linux-cookie-compat-draft/'
+          pins={'linux-compat.recipe.json':'715ca8eff2f80293895d461965bc855a90c33cd8','apply_compat.py':'49012719a50e8bdc822a7dd21af42f2199c6a501','README.md':'a712c72b5e22e029161c7e9bbb600f3fc692d44c'}
+          for q,h in pins.items():
+              spec=compat+':'+p+q
+              assert git('rev-parse',spec).decode().strip()==h
+              assert git('cat-file','-t',h).strip()==b'blob'
+              b=git('show',spec)
+              assert blob(b)==h
+              if q!='README.md': (Path('scripts')/q).write_bytes(b)
+          cold='119fda1ac758e855f37d312f0d2a3042d6fc860e'
+          assert git('rev-parse',cold+'^{commit}').decode().strip()==cold
+          assert git('rev-parse',cold+'^{tree}').decode().strip()=='32a6a744c9b8da66f9e8bdb6ccb6658db8e15c09'
+          p='ci/epub8-cold-stock-record-draft/'
+          pins={'EPUB8ColdSourceChecks.swift':'5e9d2f120566e5c7f1eb55f6bfce3cbd28dc3d88','prepare.py':'256df33f99fbeb73cef63eca4522b8ca1894bd6a','README.md':'db5fc810990c02581da0015d8998a02d149fe8ce'}
+          for q,h in pins.items():
+              spec=cold+':'+p+q
+              assert git('rev-parse',spec).decode().strip()==h
+              assert git('cat-file','-t',h).strip()==b'blob'
+              data=git('show',spec)
+              assert blob(data)==h
+              if q!='README.md': (Path('cold-scripts')/q).write_bytes(data)
+          PY
+          printf 'DUO_EPUB8_COLD_STOCK stage=PIN result=PASS fixture_inputs=4 compat_inputs=3 cold_inputs=3\n'
+          stage=PREPARE
+          timeout 100s python3 -I -B scripts/prepare.py "$PWD/source" "$PWD/upstream" "$PWD/prepared" >prepare.log 2>&1
+          test "$(cat prepare.log)" = 'D04 STRICT COPIED EPUB SOURCE VERIFIED'
+          printf 'DUO_EPUB8_COLD_STOCK stage=PREPARE result=PASS official_modulemaps=1 product_units=4\n'
+          stage=COMPAT
+          timeout 30s python3 -I -B scripts/apply_compat.py "$PWD/prepared" "$PWD/compatible" >compat.log 2>&1
+          test "$(cat compat.log)" = 'D04 EPUB LINUX COOKIE COMPAT SOURCE VERIFIED'
+          printf 'DUO_EPUB8_COLD_STOCK stage=COMPAT result=PASS changed_upstream_files=1 original_untouched=YES\n'
+          stage=COLD_PREPARE
+          timeout 30s python3 -I -B cold-scripts/prepare.py "$PWD/source" "$PWD/compatible" "$PWD/inputs" >cold-prepare.log 2>&1
+          test "$(cat cold-prepare.log)" = 'D04 EPUB8 COLD STOCK RECORD SOURCE VERIFIED'
+          printf 'DUO_EPUB8_COLD_STOCK stage=COLD_PREPARE result=PASS product_units=8 official_modulemaps=1\n'
+          stage=IMAGE
+          image=docker.io/library/swift@sha256:dea1cda968f50709f8a40d68efc84248c2402a12ec03bf2b0ca76cbafc939a39
+          timeout 160s docker pull -q "$image" >image.log 2>&1
+          stage=ISOLATED
+          timeout 300s docker run --rm -i --pull=never --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges --user "$(id -u):$(id -g)" \
+            --tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777,size=512m \
+            --mount "type=bind,src=$PWD/inputs,dst=/inputs,readonly" --workdir /inputs \
+            -e HOME=/tmp -e CLANG_MODULE_CACHE_PATH=/tmp/module-cache "$image" /bin/bash -se <<'SWIFT'
+          set -euo pipefail
+          stage=VERSION
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_EPUB8_COLD_STOCK stage=%s result=FAIL\n" "$stage"; fi; exit "$rc"' EXIT
+          test "$(uname -m)" = x86_64
+          swiftc --version > /tmp/toolchain
+          grep -Eq 'Swift version 6\.4\.3([[:space:]]|$)' /tmp/toolchain
+          grep -Eq '^Target: x86_64-.*linux' /tmp/toolchain
+          printf 'DUO_EPUB8_COLD_STOCK stage=VERSION swift=6.4.3 platform=linux-x86_64 result=PASS\n'
+          mkdir -m 700 /tmp/epub-modules /tmp/module-cache
+          test -r /usr/include/zlib.h
+          # Fixed first-error vocabulary only. Do not emit stderr or paths.
+          diagnostics() {
+            known=""
+            for source in /inputs/zip-src/*.swift /inputs/fixture/*.swift; do
+              test -f "$source"
+              name=${source##*/}
+              known="$known $name"
+            done
+            LC_ALL=C awk -v known="$known" '
+            BEGIN { split(known, names, / +/); for (k in names) if (names[k]!="") allowed[names[k]]=1 }
+            match($0,/[A-Za-z0-9_+.-]+\.swift:[0-9]+(:[0-9]+)?: error:/) {
+              start=RSTART; width=RLENGTH
+              loc=substr($0,start,width); sub(/: error:$/,"",loc)
+              split(loc, bits,":")
+              if (!(bits[1] in allowed) || length(bits[2])>6 || length(bits[3])>6) next
+              msg=substr($0,start+width)
+              category="OTHER"
+              if (msg ~ /value of optional type.*must be unwrapped/) category="OPTIONAL_UNWRAP"
+              else if (msg ~ /cannot convert value of type|cannot convert return expression/) category="TYPE_CONVERSION"
+              else if (msg ~ /cannot find.*in scope|has no member/) category="MISSING_SYMBOL"
+              else if (msg ~ /no such module|could not build.*module/) category="MODULE"
+              else if (msg ~ /actor-isolated|actor isolation|main actor/) category="ACTOR"
+              else if (msg ~ /ambiguous use/) category="AMBIGUOUS"
+              else if (msg ~ /extra argument|missing argument|incorrect argument label/) category="ARGUMENT"
+              key=loc " " category
+              if (!(key in seen) && printed<12) {
+                seen[key]=1; printed++
+                printf "DUO_EPUB8_COLD_STOCK location=%s category=%s\n",loc,category
+              }
+            }
+            END { if (printed==0) print "DUO_EPUB8_COLD_STOCK location=NONE category=UNCLASSIFIED" }
+            ' "$1"
+            LC_ALL=C awk '/error:/ {
+              msg=substr($0,index($0,"error:")+6)
+              vocabulary="a an and are as at be been before both but by can cannot command compile compiler compiling contains could definition did directory does duplicate emit empty end error executable exists expected explicit external failed failure file files find flag flags for found frontend from function has have illegal import in included includes incompatible input inputs invalid is it library libraries link linker linking location main map missing module modules multiple must name names no non not of only open option options or output outputs parse path private read requires reserved same search should source specified static supported swift target the this to too type unable undefined unexpected unknown unsupported used valid value version was were while with without write written identifier character characters twice once different executable modulemap process permission denied operation permitted argument arguments line number numbers syntax object objects symbol symbols reference references malformed available unavailable dependencies dependency language mode build building generated intermediate declare declaration top level top-level attribute actor isolation declarations package manifest visibility extension provided located given using format fatal redefinition"
+              split(vocabulary, allowed, / +/); for (k in allowed) safe[allowed[k]]=1
+              n=split(msg, words, /[[:space:]]+/); line=""; previous=""
+              for (i=1; i<=n && i<=80; i++) {
+                token=words[i]; if (token=="") continue
+                sub(/[.,:]$/,"",token)
+                nextToken=(token in safe ? token : "[redacted]")
+                if (nextToken=="[redacted]" && previous==nextToken) continue
+                needed=(line=="" ? nextToken : line " " nextToken)
+                if (length(needed)>160) break
+                line=needed; previous=nextToken
+              }
+              if (line=="") line="[redacted]"
+              printf "DUO_EPUB8_COLD_STOCK error_vocab=%s\n",line
+              printed=1; exit
+            }
+            END { if (!printed) print "DUO_EPUB8_COLD_STOCK error_vocab=NONE" }' "$1"
+          }
+          stage=ZIP_MODULE
+          rc=0
+          timeout 110s swiftc -swift-version 5 -module-cache-path /tmp/module-cache -parse-as-library -module-name ZIPFoundation -I /inputs/cz -Xcc -D_GNU_SOURCE=1 -emit-library -emit-module -emit-module-path /tmp/epub-modules/ZIPFoundation.swiftmodule /inputs/zip-src/*.swift -o /tmp/epub-modules/libZIPFoundation.so > /tmp/zip.log 2>&1 || rc=$?
+          if [ "$rc" -ne 0 ]; then diagnostics /tmp/zip.log; printf 'DUO_EPUB8_COLD_STOCK compiler_exit=%s\n' "$rc"; exit "$rc"; fi
+          test -s /tmp/epub-modules/libZIPFoundation.so
+          test -s /tmp/epub-modules/ZIPFoundation.swiftmodule
+          printf 'DUO_EPUB8_COLD_STOCK stage=ZIP_MODULE result=PASS\n'
+          stage=FULL_PARSER
+          rc=0
+          timeout 110s swiftc -swift-version 5 -parse-as-library -module-cache-path /tmp/module-cache -I /tmp/epub-modules -I /inputs/cz -Xcc -D_GNU_SOURCE=1 -L /tmp/epub-modules -lZIPFoundation -lz /inputs/fixture/*.swift -o /tmp/epub-check >/tmp/compile.log 2>&1 || rc=$?
+          if [ "$rc" -ne 0 ]; then diagnostics /tmp/compile.log; printf 'DUO_EPUB8_COLD_STOCK compiler_exit=%s\n' "$rc"; exit "$rc"; fi
+          printf 'DUO_EPUB8_COLD_STOCK stage=FULL_PARSER result=PASS\n'
+          stage=WRITE
+          mkdir -m 700 /tmp/epub8-home /tmp/epub8-state
+          mkdir -m 700 /tmp/epub8-home/.config
+          export HOME=/tmp/epub8-home XDG_CONFIG_HOME=/tmp/epub8-home/.config LD_LIBRARY_PATH=/tmp/epub-modules
+          rc=0
+          timeout 25s /tmp/epub-check write /inputs/fixture/original.epub /inputs/fixture/expected.json /tmp/epub8-state >/tmp/write.log 2>&1 || rc=$?
+          if [ "$rc" -ne 0 ]; then printf 'DUO_EPUB8_COLD_STOCK writer_exit=%s\n' "$rc"; exit "$rc"; fi
+          test "$(cat /tmp/write.log)" = "D04 EPUB8 STOCK DEFAULTS WRITE SOURCE OK"
+          printf 'DUO_EPUB8_COLD_STOCK stage=WRITE result=PASS\n'
+          stage=READ
+          rc=0
+          timeout 25s /tmp/epub-check read /inputs/fixture/original.epub /inputs/fixture/expected.json /tmp/epub8-state >/tmp/read.log 2>&1 || rc=$?
+          if grep -Fxq 'D04 EPUB8 COLD SOURCE REPARSER OK DISTINCT_PID' /tmp/read.log; then
+            printf 'DUO_EPUB8_COLD_STOCK stage=SOURCE_REPARSER result=PASS distinct_pid=YES\n'
+          fi
+          if [ "$rc" -ne 0 ]; then
+            if [ "$rc" = 3 ] && grep -Fxq 'D04 EPUB8 COLD STOCK DEFAULTS MISSING' /tmp/read.log; then
+              printf 'DUO_EPUB8_COLD_STOCK stage=STOCK_DEFAULTS result=MISSING\n'
+            fi
+            printf 'DUO_EPUB8_COLD_STOCK reader_exit=%s\n' "$rc"; exit "$rc"
+          fi
+          grep -Fxq 'D04 EPUB8 COLD SOURCE REPARSER OK DISTINCT_PID' /tmp/read.log
+          grep -Fxq 'D04 EPUB8 COLD STOCK DEFAULTS SOURCE OK negative_cases=10' /tmp/read.log
+          test "$(wc -l </tmp/read.log)" = 2
+          printf 'DUO_EPUB8_COLD_STOCK stage=STOCK_DEFAULTS result=PASS negative_cases=10 scope=ACTUAL_SOURCE_STOCK_RECORD_DISTINCT_LINUX_PROCESSES_ONLY\n'
+          SWIFT
