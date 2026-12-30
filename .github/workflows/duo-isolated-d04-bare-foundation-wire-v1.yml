@@ -1,0 +1,90 @@
+name: Duo isolated D04 stock bare Foundation wire
+on:
+  push:
+    branches: [codex/duo-provision-273-ci]
+    paths: [.github/workflows/duo-isolated-d04-bare-foundation-wire-v1.yml]
+permissions: {}
+concurrency:
+  group: duo-isolated-d04-bare-foundation-wire-v1
+  cancel-in-progress: false
+jobs:
+  bare-wire-foundation:
+    if: >-
+      github.repository == 'jinzhx2026/duo-cloud-ci' && github.event.repository.private == false &&
+      github.ref == 'refs/heads/codex/duo-provision-273-ci' && github.run_attempt == '1' &&
+      github.event.created == false && github.event.deleted == false && github.event.forced == false &&
+      github.event.before == 'e5413fc700a2510f9fa3f78feca5b692ed2f3e70' && github.event.head_commit.message == 'Run isolated D04 actual stock bare Foundation wire'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Compare exact synthetic stock Codable wire against held lexical gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          unset GH_TOKEN GITHUB_TOKEN || :
+          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+          t=$(mktemp -d)
+          stage=FETCH
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_D04_BARE_WIRE stage=%s result=HOLD\n" "$stage"; fi; rm -rf -- "$t"; exit "$rc"' EXIT
+          cd "$t"
+          test "$(uname -m)" = x86_64
+          git init -q source
+          timeout 100s git -C source -c credential.helper= fetch -q --no-tags --depth=1 https://github.com/jinzhx2026/duo-reader.git eacbb3fedbf1e391b91762b83e2560ccee8cca2b e2998f361679f2b387f6186517b1aca976314642 >fetch.log 2>&1
+          mkdir scripts
+          stage=PIN
+          timeout 25s python3 -I -B - >pin.log 2>&1 <<'PY'
+          from pathlib import Path
+          import hashlib,subprocess
+          c='eacbb3fedbf1e391b91762b83e2560ccee8cca2b'
+          def git(*a):return subprocess.check_output(['git','--no-replace-objects','-C','source',*a],timeout=10)
+          def blob(b):return hashlib.sha1(b'blob '+str(len(b)).encode()+b'\0'+b).hexdigest()
+          assert git('rev-parse',c+'^{commit}').decode().strip()==c
+          assert git('rev-parse',c+'^{tree}').decode().strip()=='22960117eeb74d4b63d625a995fb0bceffdc8304'
+          p='ci/d04-bare-wire-foundation-draft/'
+          pins={'prepare.py':'12b022327de4065b4542c9d476c5567c724b2d1f','BareCollectionWireChecks.swift':'bab39f423900ba1f717f495b598f8b85bb829fe5','README.md':'0b6980e8947d0355be792eff904f42e687749160'}
+          for q,h in pins.items():
+              s=c+':'+p+q
+              assert git('rev-parse',s).decode().strip()==h and git('cat-file','-t',h).strip()==b'blob'
+              b=git('show',s);assert blob(b)==h
+              if q!='README.md':(Path('scripts')/q).write_bytes(b)
+          PY
+          printf 'DUO_D04_BARE_WIRE stage=PIN result=PASS fixture_inputs=3\n'
+          stage=PREPARE
+          timeout 60s python3 -I -B scripts/prepare.py prepare "$PWD/source" "$PWD/fixtures" >prepare.log 2>&1
+          test "$(cat prepare.log)" = D04_BARE_WIRE_SOURCE_ONLY_OK
+          printf 'DUO_D04_BARE_WIRE stage=PREPARE result=PASS compile_units=2\n'
+          stage=IMAGE
+          image=docker.io/library/swift@sha256:dea1cda968f50709f8a40d68efc84248c2402a12ec03bf2b0ca76cbafc939a39
+          timeout 160s docker pull -q "$image" >image.log 2>&1
+          stage=ISOLATED
+          rc=0
+          (ulimit -f 1024; timeout 160s docker run --rm -i --pull=never --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges --user "$(id -u):$(id -g)" \
+            --tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777,size=512m \
+            --mount "type=bind,src=$PWD/fixtures,dst=/fixtures,readonly" --workdir /fixtures \
+            -e HOME=/tmp -e CLANG_MODULE_CACHE_PATH=/tmp/module-cache "$image" /bin/bash -se <<'SWIFT'
+          set -euo pipefail
+          stage=VERSION
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "INNER_%s_HOLD\n" "$stage" >&2; fi; exit "$rc"' EXIT
+          test "$(uname -m)" = x86_64
+          swiftc --version > /tmp/toolchain
+          grep -Eq 'Swift version 6\.4\.3([[:space:]]|$)' /tmp/toolchain
+          grep -Eq '^Target: x86_64-.*linux' /tmp/toolchain
+          stage=COMPILE
+          timeout 105s swiftc -swift-version 5 -parse-as-library -module-cache-path /tmp/module-cache CollectionModel.swift BareCollectionWireChecks.swift -o /tmp/fixed-fixture >/tmp/compile.log 2>&1
+          stage=FIXTURE
+          timeout 20s /tmp/fixed-fixture 2>/tmp/fixture.err
+          SWIFT
+          ) >swift-output 2>isolated.log || rc=$?
+          if [ "$rc" -ne 0 ]; then
+            for label in VERSION COMPILE FIXTURE; do
+              if grep -qx "INNER_${label}_HOLD" isolated.log; then printf 'DUO_D04_BARE_WIRE inner=%s result=HOLD\n' "$label"; fi
+            done
+            exit "$rc"
+          fi
+          printf 'DUO_D04_BARE_WIRE stage=ISOLATED result=PASS swift=6.4.3 compile_units=2\n'
+          stage=VERIFY
+          timeout 20s python3 -I -B scripts/prepare.py verify "$PWD/fixtures" <swift-output >verify.log 2>&1
+          test "$(cat verify.log)" = 'D04_BARE_WIRE_FOUNDATION_LEXICAL_ONLY_OK positive=10 held=3 production=NOT_TESTED'
+          printf 'D04_BARE_WIRE_FOUNDATION_LEXICAL_ONLY_OK positive=10 held=3 production=NOT_TESTED\n'
