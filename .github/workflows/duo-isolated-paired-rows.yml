@@ -1,0 +1,142 @@
+name: Duo isolated paired imported rows
+on:
+  push:
+    branches: [codex/duo-provision-273-ci]
+    paths: [.github/workflows/duo-isolated-paired-rows.yml]
+permissions: {}
+concurrency:
+  group: duo-isolated-paired-rows
+  cancel-in-progress: false
+jobs:
+  paired-rows:
+    if: >-
+      github.repository == 'jinzhx2026/duo-cloud-ci' && github.event.repository.private == false &&
+      github.ref == 'refs/heads/codex/duo-provision-273-ci' && github.run_attempt == '1' &&
+      github.event.created == false && github.event.deleted == false && github.event.forced == false &&
+      github.event.before == '78e8b1712a25748ab6b1d6c02d073584b3d17b74' && github.event.head_commit.message == 'Run isolated paired imported row controls'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Verify exact paired snapshot recipe and execute extracted row loop
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          unset GH_TOKEN GITHUB_TOKEN || :
+          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+          t=$(mktemp -d)
+          stage=FETCH
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_PAIRED stage=%s result=FAIL\n" "$stage"; fi; rm -rf -- "$t"; exit "$rc"' EXIT
+          cd "$t"
+          test "$(uname -m)" = x86_64
+          git init -q source
+          timeout 100s git -C source -c credential.helper= fetch -q --no-tags --depth=1 https://github.com/jinzhx2026/duo-reader.git cb76c860b6275bc317c08893610026991da5a237 >fetch.log 2>&1
+          mkdir fixtures
+          stage=PIN
+          timeout 25s python3 -I -B - >pin.log 2>&1 <<'PY'
+          from pathlib import Path
+          import hashlib,json,subprocess
+          c='cb76c860b6275bc317c08893610026991da5a237'
+          def git(*a):
+              return subprocess.check_output(['git','-C','source',*a])
+          def blob(b):
+              return hashlib.sha1(b'blob '+str(len(b)).encode()+b'\0'+b).hexdigest()
+          assert git('rev-parse',c+'^{commit}').decode().strip()==c
+          def get(p,h):
+              q=c+':'+p
+              assert git('rev-parse',q).decode().strip()==h
+              assert git('cat-file','-t',h).strip()==b'blob'
+              b=git('show',q)
+              assert blob(b)==h
+              return b
+          r=json.loads(get('ci/imported-block-representation-draft/PAIRED_SNAPSHOT.review.json','0bdf49bbe47b4ecfbf6b41337701dcd4a43b1dc4'))
+          assert r['base_commit']=='8a7cb3e0cc3d7c06aa0ee33b3929c102228b6c0f'
+          expected={'DuoReader/ImportedBook.swift':('e757f01a711ec3d12bb3e1ad4411a9ee1a22af7d','8141fb112613c05b50f1272211b5e86933bfbb3b',6),
+                    'DuoReader/PersonalShelf.swift':('ad378abbd5e015fba5a144a9e52a29a7a9bcb516','3d77a4326ed7fd96e4c492e460665af92642fad4',2)}
+          assert len(r['files'])==2 and {x['path'] for x in r['files']}==set(expected)
+          pair={}
+          for s in r['files']:
+              inp,out,count=expected[s['path']]
+              assert s['input_sha']==inp and s['output_sha']==out and len(s['edits'])==count
+              b=get(s['path'],inp)
+              changed=b
+              for e in s['edits']:
+                  a,z=e['before'].encode(),e['after'].encode()
+                  assert a and z and changed.count(a)==1
+                  changed=changed.replace(a,z,1)
+              assert blob(changed)==out
+              inv=changed
+              for e in reversed(s['edits']):
+                  a,z=e['before'].encode(),e['after'].encode()
+                  assert inv.count(z)==1
+                  inv=inv.replace(z,a,1)
+              assert inv==b
+              pair[s['path']]=(b.decode(),changed.decode())
+          old,new=pair['DuoReader/ImportedBook.swift']
+          a='        var paragraphs = [String]()\n'
+          z='        guard !paragraphs.isEmpty else { throw Failure.empty }\n'
+          def extract(s):
+              assert s.count(a)==s.count(z)==1 and s.index(a)<s.index(z)
+              return s[s.index(a):s.index(z)+len(z)]
+          start='    struct DisplayRow: Sendable {\n'
+          stop='    var displayRows: [DisplayRow]? = nil\n'
+          assert new.count(start)==new.count(stop)==1
+          display=new[new.index(start):new.index(stop)]
+          wrapper='import Foundation\nenum Failure: Error { case empty, tooLarge }\n'+display
+          wrapper+='func legacy(_ blocks: [String]) throws -> [String] {\n'+extract(old)+'    return paragraphs\n}\n'
+          wrapper+='func paired(_ blocks: [String], includeDisplayRows: Bool) throws -> ([String], [DisplayRow]?) {\n'+extract(new)+'    return (paragraphs, displayRows)\n}\n'
+          tests=r'''
+          func check(_ v: Bool, _ label: String) { if !v { fatalError(label) } }
+          func bytes(_ values: [String]) -> [[UInt8]] { values.map { Array($0.utf8) } }
+          let input = ["文字", "👩‍💻", "——", "  \u{FEFF}  ", "后文", "句子👩‍💻"]
+          let original = bytes(input)
+          let stock = try legacy(input)
+          let normal = try paired(input, includeDisplayRows: false)
+          let opt = try paired(input, includeDisplayRows: true)
+          check(bytes(normal.0) == bytes(stock) && normal.1 == nil, "legacy unchanged")
+          check(bytes(opt.0) == bytes(stock) && bytes(input) == original, "same legacy and input")
+          let rows = opt.1!
+          check(rows.map(\.legacyIndex) == [0,nil,nil,1,2], "explicit map")
+          check(bytes(rows.map(\.text)) == bytes(["文字","👩‍💻","——","后文","句子👩‍💻"]), "exact rows")
+          let dup = try paired(["重复","——","重复","👩‍💻","重复"],includeDisplayRows:true)
+          check(dup.1!.map(\.legacyIndex) == [0,nil,1,nil,2], "duplicate text does not alias")
+          let long = String(repeating:"甲", count:351)
+          let chunk = try paired([long,"——"],includeDisplayRows:true)
+          check(chunk.0.map(\.count) == [350,1] && chunk.1!.map(\.legacyIndex) == [0,1,nil], "chunk map")
+          func expectEmpty() {
+              do { _ = try paired(["👩‍💻","——"," \u{FEFF} "], includeDisplayRows:true); fatalError("otherwise-empty admitted") }
+              catch Failure.empty {}
+              catch { fatalError("wrong failure") }
+          }
+          expectEmpty()
+          print("DUO_PAIRED_ROWS_7_OK")
+          '''
+          # Strip only YAML indentation of the test source already inside this Python heredoc.
+          Path('fixtures/main.swift').write_text(wrapper+tests,encoding='utf-8')
+          PY
+          printf 'DUO_PAIRED stage=PIN result=PASS inputs=3 reconstructed=2 edits=8\n'
+          stage=IMAGE
+          image=docker.io/library/swift@sha256:dea1cda968f50709f8a40d68efc84248c2402a12ec03bf2b0ca76cbafc939a39
+          timeout 160s docker pull -q "$image" >image.log 2>&1
+          stage=ISOLATED
+          timeout 175s docker run --rm -i --pull=never --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges --user "$(id -u):$(id -g)" \
+            --tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777,size=512m \
+            --mount "type=bind,src=$PWD/fixtures,dst=/fixtures,readonly" --workdir /fixtures \
+            -e HOME=/tmp -e CLANG_MODULE_CACHE_PATH=/tmp/module-cache "$image" /bin/bash -se <<'SWIFT'
+          set -euo pipefail
+          stage=VERSION
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_PAIRED stage=%s result=FAIL\n" "$stage"; fi; exit "$rc"' EXIT
+          test "$(uname -m)" = x86_64
+          swiftc --version > /tmp/toolchain
+          grep -Eq 'Swift version 6\.4\.3([[:space:]]|$)' /tmp/toolchain
+          grep -Eq '^Target: x86_64-.*linux' /tmp/toolchain
+          printf 'DUO_PAIRED stage=VERSION swift=6.4.3 platform=linux-x86_64 result=PASS\n'
+          stage=COMPILE
+          timeout 95s swiftc -swift-version 5 -module-cache-path /tmp/module-cache main.swift -o /tmp/paired > /tmp/compile.log 2>&1
+          printf 'DUO_PAIRED stage=COMPILE result=PASS\n'
+          stage=FIXTURE
+          timeout 25s /tmp/paired > /tmp/output.log 2>&1
+          test "$(cat /tmp/output.log)" = DUO_PAIRED_ROWS_7_OK
+          printf 'DUO_PAIRED stage=FIXTURE result=PASS checks=7 scope=EXTRACTED_FOUNDATION_LOOP_ONLY\n'
+          SWIFT
