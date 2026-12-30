@@ -1,0 +1,109 @@
+name: Duo isolated peer value projections 273
+on:
+  push:
+    branches: [codex/duo-provision-273-ci]
+    paths: [.github/workflows/duo-isolated-peer-value-projections-273.yml]
+permissions: {}
+concurrency:
+  group: duo-isolated-peer-value-projections-273
+  cancel-in-progress: false
+jobs:
+  independent-value-projections:
+    if: >-
+      github.repository == 'jinzhx2026/duo-cloud-ci' && github.event.repository.private == false &&
+      github.ref == 'refs/heads/codex/duo-provision-273-ci' && github.run_attempt == '1' &&
+      github.event.created == false && github.event.deleted == false && github.event.forced == false &&
+      github.event.before == '26f23ea02ea60193b31faaefb073c82d5076d2af' && github.event.head_commit.message == 'Run isolated peer value projections 273'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Pin and separately compile three peer value projections
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          unset GH_TOKEN GITHUB_TOKEN || :
+          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+          t=$(mktemp -d /tmp/duo-peer-values.XXXXXX)
+          stage=FETCH
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "PEER_VALUE stage=%s result=HOLD\n" "$stage"; fi; rm -rf -- "$t"; exit "$rc"' EXIT
+          cd "$t"
+          test "$(uname -m)" = x86_64
+          git init -q source
+          timeout 90s git -C source -c credential.helper= fetch -q --no-tags --depth=1 https://github.com/jinzhx2026/duo-reader.git 7dd267ef981703314cb0f25950ab539524b54b02 >fetch.log 2>&1
+          mkdir -m700 fixtures docker-config
+          export DOCKER_CONFIG="$t/docker-config"
+          stage=PIN
+          timeout 25s env -i PATH=/usr/bin:/bin LC_ALL=C python3 -I -B - >pin.log 2>&1 <<'PY'
+          import hashlib,subprocess
+          from pathlib import Path
+          c='7dd267ef981703314cb0f25950ab539524b54b02'
+          def git(*args):return subprocess.check_output(['git','--no-replace-objects','-C','source',*args],timeout=10)
+          assert git('rev-parse',c+'^{commit}').decode().strip()==c
+          assert git('rev-parse',c+'^{tree}').decode().strip()=='fef2f974755bcee423dd99bbb22f1f4980f470e0'
+          pins={"ci/group-draft-d05/GroupDraftPolicyTests.swift":"0d255f37d6bf0d848937e8237634435c8632b436","ci/a06-typed-appearance-current-draft/RAW_PREFERENCE_PRESENTATION_BOUNDARY.review.md":"ace990fde9598fe647c5fb2cba8e7c81efa33d95","ci/group-draft-d05/UNCHANGED_VISIBLE_KEYWORDS_SCOPE.review.md":"520ec3273e470ed226fe408d6661f52330b077aa","DuoReader/LampText.swift":"d21dc5115718a258a48e4c1dd0042a0b2a1669ea","DuoReader/StudioPlayer.swift":"5eaeca5a2ca0a55179a7035f705b8bafbb2b3f73","ci/a06-owned-appearance-draft/owned-appearance.patch":"3abd5b84c3b622d89ada9334ed896a7e0179b76c","ci/c-lamp-text-segmentation-draft/NESTED_CLOSING_PUNCTUATION.review.md":"2c644a2050f86f7fd332d83b2d7e2775b20e58eb","DuoReader/GroupEditor.swift":"8309ee2bb5c605ccfe71a1b6f56d5e8b90a0fa3f","DuoReader/ReadingLamp.swift":"015de513341eae3f961145cc8839bcb8fd7eee27","ci/a06-typed-appearance-current-draft/recipe.json":"b2f3c89191f7ead07fa7d113d8ebf2bed13188b8","DuoReader/LampSettings.swift":"07c6a8a544dc6f88f1c625424c53848a4f078c66","DuoReader/CollectionStore.swift":"523db497f38d35e92b6376ee8553f51204928efb","ci/group-draft-d05/group-draft.patch":"acb793e506af812363b85f96ad80839f82f03385","ci/a06-typed-appearance-current-draft/RawPreferenceDisplayChecks.swift":"a7c50d50927aa105884427da709886d51ecf06b6","ci/c-lamp-text-segmentation-draft/LampNestedClosingProjectionChecks.swift":"436b9ca0c2c17a2937b2c77b18adbaac6baaf9db","ci/group-draft-d05/UnchangedVisibleKeywordsChecks.swift":"14762aba6a0753114a0999efa09c7b609d85ff54"}
+          assert len(pins)==16
+          selected={'ci/a06-typed-appearance-current-draft/RawPreferenceDisplayChecks.swift','ci/c-lamp-text-segmentation-draft/LampNestedClosingProjectionChecks.swift','ci/group-draft-d05/UnchangedVisibleKeywordsChecks.swift'}
+          for path,expected in pins.items():
+              ref=c+':'+path
+              assert git('rev-parse',ref).decode().strip()==expected and git('cat-file','-t',expected).strip()==b'blob'
+              data=git('show',ref)
+              assert hashlib.sha1(b'blob '+str(len(data)).encode()+b'\0'+data).hexdigest()==expected
+              if path in selected:
+                  with (Path('fixtures')/Path(path).name).open('xb') as f:f.write(data)
+          assert len(list(Path('fixtures').iterdir()))==3
+          PY
+          printf 'PEER_VALUE stage=PIN result=PASS pins=16 units=3\n'
+          stage=IMAGE
+          image=docker.io/library/swift@sha256:dea1cda968f50709f8a40d68efc84248c2402a12ec03bf2b0ca76cbafc939a39
+          timeout 150s docker pull -q --platform linux/amd64 "$image" >image.log 2>&1
+          test "$(docker image inspect "$image" -f '{{.Os}} {{.Architecture}}')" = 'linux amd64'
+          stage=FIXTURE
+          rc=0
+          timeout 280s docker run --rm -i --pull=never --platform linux/amd64 --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges --user "$(id -u):$(id -g)" \
+            --tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777,size=256m \
+            --mount "type=bind,src=$PWD/fixtures,dst=/fixtures,readonly" --workdir /fixtures \
+            -e HOME=/tmp -e CLANG_MODULE_CACHE_PATH=/tmp/module-cache "$image" /bin/bash -se >fixture.out 2>fixture.err <<'SWIFT' || rc=$?
+          set -euo pipefail
+          umask 077
+          ulimit -c 0
+          test "$(uname -m)" = x86_64
+          swiftc --version > /tmp/toolchain
+          grep -Eq 'Swift version 6\.4\.3([[:space:]]|$)' /tmp/toolchain
+          grep -Eq '^Target: x86_64-.*linux' /tmp/toolchain
+          printf 'PEER_VALUE stage=TOOLCHAIN result=PASS swift=6.4.3 platform=linux/amd64\n'
+          fail=0
+          run_case() {
+            label="$1"
+            source="$2"
+            mode="$3"
+            marker="$4"
+            args=()
+            if [ "$mode" = library ]; then args=(-parse-as-library); fi
+            if ! timeout 70s swiftc -swift-version 5 "${args[@]}" -module-cache-path /tmp/module-cache "$source" -o "/tmp/$label" >"/tmp/$label.compile" 2>&1; then
+              printf 'PEER_VALUE case=%s result=COMPILE_HOLD\n' "$label"; fail=1; return
+            fi
+            printf 'PEER_VALUE case=%s result=COMPILE_PASS\n' "$label"
+            if ! (ulimit -f 1024; timeout 15s "/tmp/$label") >"/tmp/$label.out" 2>"/tmp/$label.err"; then
+              printf 'PEER_VALUE case=%s result=RUNTIME_HOLD\n' "$label"; fail=1; return
+            fi
+            if [ -s "/tmp/$label.err" ] || ! cmp -s "/tmp/$label.out" <(printf '%s\n' "$marker"); then
+              printf 'PEER_VALUE case=%s result=MARKER_HOLD\n' "$label"; fail=1; return
+            fi
+            printf 'PEER_VALUE case=%s result=RUNTIME_PASS\n%s\n' "$label" "$marker"
+          }
+          run_case A06 RawPreferenceDisplayChecks.swift library A06_RAW_PREFERENCE_DISPLAY_MIRROR_ONLY_OK
+          run_case LAMP LampNestedClosingProjectionChecks.swift executable LAMP_NESTED_CLOSING_SYNTHETIC_PROJECTION_ONLY_OK
+          run_case D05 UnchangedVisibleKeywordsChecks.swift library D05_UNCHANGED_VISIBLE_KEYWORDS_PURE_FIXTURE_OK
+          if [ "$fail" -ne 0 ]; then printf 'PEER_VALUE stage=COMPLETE result=HOLD\n'; exit 1; fi
+          printf 'PEER_VALUE stage=COMPLETE result=PASS MIRROR_ONLY=3 APP=NOT_TESTED\n'
+          SWIFT
+          if grep -qvE '^(PEER_VALUE stage=TOOLCHAIN result=PASS swift=6\.4\.3 platform=linux/amd64|PEER_VALUE case=(A06|LAMP|D05) result=(COMPILE_HOLD|COMPILE_PASS|RUNTIME_HOLD|MARKER_HOLD|RUNTIME_PASS)|A06_RAW_PREFERENCE_DISPLAY_MIRROR_ONLY_OK|LAMP_NESTED_CLOSING_SYNTHETIC_PROJECTION_ONLY_OK|D05_UNCHANGED_VISIBLE_KEYWORDS_PURE_FIXTURE_OK|PEER_VALUE stage=COMPLETE result=(HOLD|PASS MIRROR_ONLY=3 APP=NOT_TESTED))$' fixture.out; then
+            printf 'PEER_VALUE stage=OUTPUT result=HOLD\n'; exit 1
+          fi
+          cat fixture.out
+          test "$rc" -eq 0
+          test ! -s fixture.err
+          test "$(grep -c '^PEER_VALUE case=.* result=RUNTIME_PASS$' fixture.out)" -eq 3
+          test "$(tail -n 1 fixture.out)" = 'PEER_VALUE stage=COMPLETE result=PASS MIRROR_ONLY=3 APP=NOT_TESTED'
