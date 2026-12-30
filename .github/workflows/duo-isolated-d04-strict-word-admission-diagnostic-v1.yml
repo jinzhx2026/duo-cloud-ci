@@ -1,0 +1,116 @@
+name: Duo isolated D04 copied Word compiler diagnostic v1
+on:
+  push:
+    branches: [codex/duo-provision-273-ci]
+    paths: [.github/workflows/duo-isolated-d04-strict-word-admission-diagnostic-v1.yml]
+permissions: {}
+concurrency:
+  group: duo-isolated-d04-strict-word-admission-diagnostic-v1
+  cancel-in-progress: false
+jobs:
+  strict-word-admission-diagnostic:
+    if: >-
+      github.repository == 'jinzhx2026/duo-cloud-ci' && github.event.repository.private == false &&
+      github.ref == 'refs/heads/codex/duo-provision-273-ci' && github.run_attempt == '1' &&
+      github.event.created == false && github.event.deleted == false && github.event.forced == false &&
+      github.event.before == '6d661aaa956132104f4022ea8c6ec64eb46e9b0b' && github.event.head_commit.message == 'Diagnose isolated D04 strict Word compile v1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Diagnose exact synthetic strict Word compiler; run fixture only if compiled
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          unset GH_TOKEN GITHUB_TOKEN || :
+          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+          t=$(mktemp -d)
+          stage=FETCH
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_D04_WORD_ADMISSION stage=%s result=FAIL\n" "$stage"; fi; rm -rf -- "$t"; exit "$rc"' EXIT
+          cd "$t"
+          test "$(uname -m)" = x86_64
+          git init -q source
+          timeout 100s git -C source -c credential.helper= fetch -q --no-tags --depth=1 https://github.com/jinzhx2026/duo-reader.git 7e4ec43310a8d082cc2c4fd9cb45a94ce2595cc4 c30c587b2da6c59f289ae9d937a1f55b44db6c1b cced1c9c4f49d03d02eed122964544a70c40f998 >fetch.log 2>&1
+          mkdir scripts
+          stage=PIN
+          timeout 25s python3 -I -B - >pin.log 2>&1 <<'PY'
+          from pathlib import Path
+          import hashlib,subprocess
+          commit='7e4ec43310a8d082cc2c4fd9cb45a94ce2595cc4'
+          def git(*a):
+              return subprocess.check_output(['git','--no-replace-objects','-C','source',*a])
+          def blob(b):
+              return hashlib.sha1(b'blob '+str(len(b)).encode()+b'\0'+b).hexdigest()
+          assert git('rev-parse',commit+'^{commit}').decode().strip()==commit
+          assert git('rev-parse',commit+'^{tree}').decode().strip()=='36014b52d2dbdc61563bbe8e5e2f3ba2a19619dc'
+          p='ci/d04-strict-word-admission-draft/'
+          pins={'prepare.py':'83e7b3ad120ab23357ec29b19865e203f8084ed9','StrictCopiedWordAdmissionChecks.swift':'3e4a3854ff3f8619dc574d466935eeb0095c00db','README.md':'4e3540d7ff2ca5464f98bc40f0d7b9f50de07d1c'}
+          for q,h in pins.items():
+              spec=commit+':'+p+q
+              assert git('rev-parse',spec).decode().strip()==h
+              assert git('cat-file','-t',h).strip()==b'blob'
+              b=git('show',spec)
+              assert blob(b)==h
+              if q!='README.md': (Path('scripts')/q).write_bytes(b)
+          PY
+          printf 'DUO_D04_WORD_ADMISSION stage=PIN result=PASS fixture_inputs=3\n'
+          stage=PREPARE
+          timeout 130s python3 -I -B scripts/prepare.py "$PWD/source" "$PWD/fixtures" >prepare.log 2>&1
+          test "$(cat prepare.log)" = 'D04 STRICT COPIED WORD SOURCE VERIFIED'
+          printf 'DUO_D04_WORD_ADMISSION stage=PREPARE result=PASS compile_units=3\n'
+          stage=IMAGE
+          image=docker.io/library/swift@sha256:dea1cda968f50709f8a40d68efc84248c2402a12ec03bf2b0ca76cbafc939a39
+          timeout 160s docker pull -q "$image" >image.log 2>&1
+          stage=ISOLATED
+          timeout 175s docker run --rm -i --pull=never --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges --user "$(id -u):$(id -g)" \
+            --tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777,size=512m \
+            --mount "type=bind,src=$PWD/fixtures,dst=/fixtures,readonly" --workdir /fixtures \
+            -e HOME=/tmp -e CLANG_MODULE_CACHE_PATH=/tmp/module-cache "$image" /bin/bash -se <<'SWIFT'
+          set -euo pipefail
+          stage=VERSION
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_D04_WORD_ADMISSION stage=%s result=FAIL\n" "$stage"; fi; exit "$rc"' EXIT
+          test "$(uname -m)" = x86_64
+          swiftc --version > /tmp/toolchain
+          grep -Eq 'Swift version 6\.4\.3([[:space:]]|$)' /tmp/toolchain
+          grep -Eq '^Target: x86_64-.*linux' /tmp/toolchain
+          printf 'DUO_D04_WORD_ADMISSION stage=VERSION swift=6.4.3 platform=linux-x86_64 result=PASS\n'
+          stage=COMPILE
+          test -r /usr/include/zlib.h
+          compile_rc=0
+          timeout 110s swiftc -swift-version 5 -parse-as-library -module-cache-path /tmp/module-cache -I . WordCoreWithStageChecks.swift StrictCopiedSourceRead.swift PendingFixtureStore.swift -o /tmp/fixed-fixture > /tmp/compile.log 2>&1 || compile_rc=$?
+          if [ "$compile_rc" -ne 0 ]; then
+            LC_ALL=C awk '
+            match($0,/(WordCoreWithStageChecks|StrictCopiedSourceRead|PendingFixtureStore)\.swift:[0-9]+:[0-9]+: error: /) {
+              start=RSTART; width=RLENGTH
+              loc=substr($0,start,width); sub(/: error: $/,"",loc)
+              msg=substr($0,start+width)
+              category="OTHER"
+              if (msg ~ /actor-isolated|actor isolation|main actor/) category="ACTOR"
+              else if (msg ~ /ambiguous use|ambiguous for/) category="AMBIGUOUS"
+              else if (msg ~ /no such module|could not build.*module/) category="MODULE"
+              else if (msg ~ /cannot find.*in scope|has no member/) category="MISSING_SYMBOL"
+              else if (msg ~ /attribute cannot be used.*top-level|not allowed at the top level/) category="ENTRY"
+              else if (msg ~ /inaccessible due to|private protection level/) category="ACCESS"
+              else if (msg ~ /extra argument|missing argument|incorrect argument label/) category="ARGUMENT"
+              else if (msg ~ /cannot convert|conflicting arguments/) category="TYPE"
+              else if (msg ~ /can throw|not marked with.*try|throwing function/) category="THROWS"
+              key=loc " " category
+              if (!(key in seen) && printed<12) { seen[key]=1; printed++; printf "DUO_D04_WORD_DIAGNOSTIC location=%s category=%s\n",loc,category }
+            }
+            END { if (printed==0) print "DUO_D04_WORD_DIAGNOSTIC location=NONE category=UNCLASSIFIED" }
+            ' /tmp/compile.log
+            printf 'DUO_D04_WORD_DIAGNOSTIC compiler_exit=%s\n' "$compile_rc"
+            exit "$compile_rc"
+          fi
+          printf 'DUO_D04_WORD_ADMISSION stage=COMPILE result=PASS\n'
+          stage=FIXTURE
+          rc=0
+          timeout 25s /tmp/fixed-fixture original.docx alias.docx expected.json > /tmp/output.log 2>&1 || rc=$?
+          if [ "$rc" -ne 0 ]; then
+            printf 'DUO_D04_WORD_ADMISSION fixture_exit=%s\n' "$rc"
+            exit "$rc"
+          fi
+          test "$(cat /tmp/output.log)" = "D04 STRICT COPIED WORD ADMISSION SYNTHETIC OK 6"
+          printf 'DUO_D04_WORD_ADMISSION stage=FIXTURE result=PASS cases=6 scope=ACTUAL_SYNTHETIC_COPY_PENDING_WORD_CORE_ONLY\n'
+          SWIFT
