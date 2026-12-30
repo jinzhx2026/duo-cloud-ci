@@ -1,0 +1,79 @@
+name: Duo isolated Canonical archive public verifier qualification
+on:
+  push:
+    branches: [codex/duo-provision-273-ci]
+    paths: [.github/workflows/duo-isolated-a03-public-verifier-qualification.yml]
+permissions: {}
+concurrency:
+  group: duo-isolated-a03-public-verifier-qualification
+  cancel-in-progress: false
+jobs:
+  qualify:
+    if: >-
+      github.repository == 'jinzhx2026/duo-cloud-ci' && github.event.repository.private == false &&
+      github.ref == 'refs/heads/codex/duo-provision-273-ci' && github.run_attempt == '1' &&
+      github.event.created == false && github.event.deleted == false && github.event.forced == false &&
+      github.event.before == 'd2c71c53f3747b8de0a7cae784b80c369c380918' && github.event.head_commit.message == 'Observe isolated Canonical archive public verifier identity only'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Verify immutable public armor and official read-only verifier identity only
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$(id -u)" -ne 0
+          unset GH_TOKEN GITHUB_TOKEN || :
+          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+          t=$(mktemp -d /tmp/a03-public-verifier.XXXXXX)
+          trap 'rm -rf -- "$t"' EXIT
+          cd "$t"
+          mkdir -m700 docker-config
+          src='c4cf1e9df3801c8df1e5714f386a599e0e50cb20'
+          git init -q source
+          timeout 90s git -C source -c credential.helper= fetch -q --no-tags --depth=1 https://github.com/canonical/chisel-releases.git "$src" > fetch.log 2>&1
+          test "$(git -C source rev-parse "$src^{commit}")" = "$src"
+          test "$(git -C source rev-parse "$src^{tree}")" = ed75e59b49eed349c8068fc10f102a82e2d50242
+          test "$(git -C source rev-parse "$src:chisel.yaml")" = 205608959a4ad6f122ec9830779c829fc6ac5221
+          git -C source show "$src:chisel.yaml" > chisel.yaml
+          test "$(git -C source hash-object "$t/chisel.yaml")" = 205608959a4ad6f122ec9830779c829fc6ac5221
+          python3 -I -B - <<'PY'
+          from pathlib import Path
+          lines=Path("chisel.yaml").read_text(encoding="utf-8").splitlines()
+          if lines[16]!="    public-keys: [ubuntu-archive-key-2018]": raise SystemExit(2)
+          if lines[39]!="  # rsa4096/f6ecb3762474eda9d21b7022871920d1991bc93c 2018-09-17T15:01:46Z": raise SystemExit(2)
+          if lines[40:43]!=["  ubuntu-archive-key-2018:",'    id: "871920D1991BC93C"', "    armor: |"]: raise SystemExit(2)
+          rows=lines[43:72]
+          if len(rows)!=29 or any(x and not x.startswith("      ") for x in rows): raise SystemExit(2)
+          armor="\n".join(x[6:] for x in rows)+"\n"
+          if len(armor.encode("ascii"))!=1660 or not armor.startswith("-----BEGIN PGP PUBLIC KEY BLOCK-----\n") or not armor.endswith("-----END PGP PUBLIC KEY BLOCK-----\n"): raise SystemExit(2)
+          Path("archive.asc").write_bytes(armor.encode("ascii"))
+          PY
+          test "$(git -C source hash-object "$t/archive.asc")" = d4a243732b111804377029592c4d57c36c3eff5f
+          printf 'DUO_A03_PUBLIC_VERIFIER phase=PUBLIC_KEY_PIN outcome=PASS\n'
+          image='docker.io/library/buildpack-deps@sha256:02cf37bed4cf99845542589e7d7ef53c63665489c8015371f4a5dcb64b747fcd'
+          export DOCKER_CONFIG="$t/docker-config"
+          if ! timeout 100s docker pull --platform linux/amd64 "$image" > pull.log 2>&1; then
+            printf 'DUO_A03_PUBLIC_VERIFIER phase=IMAGE outcome=HOLD\n'; exit 1
+          fi
+          test "$(docker image inspect "$image" -f '{{.Os}} {{.Architecture}}')" = 'linux amd64'
+          docker image inspect "$image" -f '{{range .RepoDigests}}{{println .}}{{end}}' > image-digests
+          grep -Eq '^(docker.io/library/)?buildpack-deps@sha256:02cf37bed4cf99845542589e7d7ef53c63665489c8015371f4a5dcb64b747fcd$' image-digests
+          printf 'DUO_A03_PUBLIC_VERIFIER phase=IMAGE outcome=PINNED_AMD64\n'
+          if ! out=$(timeout 35s docker run --rm --pull=never --platform linux/amd64 --network=none --read-only --cap-drop=ALL --security-opt=no-new-privileges --user "$(id -u):$(id -g)" --tmpfs /tmp:rw,nosuid,nodev,noexec,size=16m --mount "type=bind,source=$t/archive.asc,target=/archive.asc,readonly" --entrypoint /bin/sh "$image" -ec '
+            umask 077
+            test "$(id -u)" -ne 0
+            export HOME="$(mktemp -d /tmp/gnupg.XXXXXX)" LC_ALL=C
+            trap "rm -rf -- \"$HOME\"" EXIT
+            command -v gpg >/dev/null
+            gpg --version >/dev/null 2>&1
+            command -v gpgv >/dev/null
+            gpgv --version >/dev/null 2>&1
+            gpg --no-options --homedir "$HOME" --batch --no-default-keyring --with-colons --show-keys --fingerprint /archive.asc > "$HOME/rows" 2>/dev/null
+            awk -F: '"'"'$1=="pub"{p++}$1=="fpr"{f++; if($10!="F6ECB3762474EDA9D21B7022871920D1991BC93C")bad=1}$1=="sub"||$1=="sec"||$1=="ssb"{bad=1}END{exit !(p==1&&f==1&&!bad)}'"'"' "$HOME/rows"
+            printf "DUO_A03_PUBLIC_VERIFIER phase=FINGERPRINT outcome=PASS gpg=PRESENT gpgv=PRESENT sole_public=YES index=NOT_TESTED auth=NOT_TESTED\n"
+          ' 2> inspect.err); then
+            printf 'DUO_A03_PUBLIC_VERIFIER phase=FINGERPRINT outcome=HOLD\n'; exit 1
+          fi
+          test "$out" = 'DUO_A03_PUBLIC_VERIFIER phase=FINGERPRINT outcome=PASS gpg=PRESENT gpgv=PRESENT sole_public=YES index=NOT_TESTED auth=NOT_TESTED'
+          printf '%s\n' "$out"
