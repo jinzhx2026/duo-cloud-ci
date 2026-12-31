@@ -12,7 +12,7 @@ jobs:
       github.repository == 'jinzhx2026/duo-cloud-ci' && github.event.repository.private == false &&
       github.ref == 'refs/heads/codex/duo-provision-273-ci' && github.run_attempt == '1' &&
       github.event.created == false && github.event.deleted == false && github.event.forced == false &&
-      github.event.before == 'aee0c9d3f8b5481d133923ce34633fe185f475ab' && github.event.head_commit.message == 'Check dense page turn starts and landings against pinned stock ff57deccf0'
+      github.event.before == '611d89880f97722bde62e77f78d5feaa2bf4cb4f' && github.event.head_commit.message == 'Check single-page turns and return pulls against pinned stock 13a9612d35'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -34,21 +34,21 @@ jobs:
           printf 'DUO_SWIFT stage=ENV_HOST result=PASS\n'
           stage=FETCH
           git init -q source
-          timeout 180s git -C source -c credential.helper= fetch -q --no-tags --depth=1 https://github.com/jinzhx2026/duo-reader.git ff57deccf07215619f68316ba8566d939e6a21ad > fetch.log 2>&1
+          timeout 180s git -C source -c credential.helper= fetch -q --no-tags --depth=1 https://github.com/jinzhx2026/duo-reader.git 13a9612d357a1301b916906b2b79f60d0eb96c00 > fetch.log 2>&1
           stage=PIN
           timeout 45s python3 - > pin.log 2>&1 <<'PY'
           from pathlib import Path
           import json, subprocess
           repo='source'
-          package='ff57deccf07215619f68316ba8566d939e6a21ad'
+          package='13a9612d357a1301b916906b2b79f60d0eb96c00'
           assert subprocess.check_output(['git','-C',repo,'rev-parse',package+'^{commit}']).decode().strip()==package
           for path, blob in {
               'DuoReader/ReadingWindow.swift':'df8464470469fd4fa812c326450d657ce5c6f25c',
               'DuoReader/ReaderLayout.swift':'4672ad29ff316274d0978520928bb2db875239a4',
               'DuoReader/CurlMesh.swift':'7b34341956f5d59ba070547f56433708cafcb71c',
               'ci/CurlMeshTests.swift':'95a6f75a790af49bc4652aa57d468ede200d2a51',
-              'ci/paper-motion-review/main.swift':'4af3a6876d9508aa3755b29b73cf1b62df3365a9',
-              'ci/paper-motion-review/off-center-tip.patch':'5ef8343a1d5d9bd7d48090db8e9f20d56471c1b3',
+              'ci/paper-motion-review/main.swift':'891735716c4a4c092d83abd35baeb70d6323e87c',
+              'ci/paper-motion-review/off-center-tip.patch':'1194f8a270bef41841ec86113454649663d6ca6c',
               'ci/duo-fold-review/DuoFoldReviewTests.swift.in':'bd286a3d345bfa1a3041737f1f8be8bf1d68798b',
               'ci/epub8-phone-position/Seek8.swift.inc':'30b96f447d7db0db4b3968b8083d2d63d766c4aa',
           }.items():
@@ -63,7 +63,7 @@ jobs:
           mkdir stock
           cp DuoReader/CurlMesh.swift stock/
           git apply --no-index --whitespace=error ci/paper-motion-review/off-center-tip.patch
-          echo 'ca3b7b37d454b23f93ade2f9ae38fba13ccb5a604f4bece8070419e0e26ff763  DuoReader/CurlMesh.swift' | sha256sum -c -
+          echo 'd4d4b783af6d767ce9bb0966d96ca3ba08f474893a0874d2869951d5d8076b09  DuoReader/CurlMesh.swift' | sha256sum -c -
           cp ci/duo-fold-review/DuoFoldReviewTests.swift.in Fold.swift
           (echo 'func probe() {'; cat ci/epub8-phone-position/Seek8.swift.inc; echo '}') > Seek.swift
           cat > stock/main.swift <<'BASE'
@@ -79,6 +79,11 @@ jobs:
           let earlyError = abs(Double(edge.position.x) * 951 - (951 - 2.8))
           print("STOCK startErrorPt", earlyError)
           precondition(earlyError > 0.25)
+          let single = ReaderLayout(size: CGSize(width: 466, height: 678))
+          let sample = CurlMesh(progress: 2.73 / 932, grab: 0.5, layout: single)
+          let lag = abs(466.0 * (1 - Double(sample.vertices[(CurlMesh.rows / 2) * (CurlMesh.columns + 1) + CurlMesh.columns].position.x)) - 2.73)
+          print("STOCK coverLagPt", lag)
+          precondition(lag > 2.57 && lag < 2.60)
           BASE
           printf 'DUO_SWIFT stage=PIN result=PASS files=8\n'
           stage=IMAGE_FETCH
@@ -86,7 +91,7 @@ jobs:
           timeout 180s docker pull "$image" > image.log 2>&1
           printf 'DUO_SWIFT stage=IMAGE_FETCH result=PASS\n'
           stage=ISOLATED_SWIFT
-          timeout 175s docker run --rm -i --pull=never --network=none --read-only --cap-drop=ALL \
+          timeout 225s docker run --rm -i --pull=never --network=none --read-only --cap-drop=ALL \
             --security-opt=no-new-privileges --user "$(id -u):$(id -g)" \
             --tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777,size=512m \
             --mount "type=bind,src=$PWD,dst=/fixtures,readonly" --workdir /fixtures \
@@ -108,9 +113,10 @@ jobs:
           timeout 55s swiftc -swift-version 5 DuoReader/ReadingWindow.swift DuoReader/ReaderLayout.swift DuoReader/CurlMesh.swift ci/CurlMeshTests.swift ci/paper-motion-review/main.swift -o /tmp/curl
           printf 'DUO_SWIFT stage=COMPILE result=PASS scope=CURL_ONLY\n'
           stage=FIXTURE
-          timeout 35s /tmp/curl | tee /tmp/curl.log
+          timeout 65s /tmp/curl | tee /tmp/curl.log
           grep -Fqx 'CurlMesh held tips: 480 spread poses including measured spine crossings passed' /tmp/curl.log
           printf 'DUO_SWIFT stage=FIXTURE result=PASS scope=FOUNDATION_ONLY\n'
+          grep -Fqx 'CurlMesh single-page tracking: 2200 forward and pull samples passed' /tmp/curl.log
           grep -Fqx 'CurlMesh edge tracking: 2160 endpoint and crossing samples passed' /tmp/curl.log
           stage=PARSE
           timeout 10s swiftc -frontend -parse -target arm64-apple-ios27.3-simulator -D HAS_XCUI_HINGE -D SHELF76 -D DUO_FOLD_REVIEW Fold.swift
