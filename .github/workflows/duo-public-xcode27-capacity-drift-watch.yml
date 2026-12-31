@@ -13,7 +13,7 @@ jobs:
       github.repository == 'jinzhx2026/duo-cloud-ci' && github.event.repository.private == false &&
       github.ref == 'refs/heads/codex/duo-provision-273-ci' && github.run_attempt == '1' &&
       github.event.created == false && github.event.deleted == false && github.event.forced == false &&
-      github.event.before == 'f8786a4ea47d1be91296e1ba1b576b266c5fd026' && github.event.head_commit.message == 'Sample original free public Mac capacity and protected ancestor at 20270101-0159'
+      github.event.before == 'dcdb5ef873480679db15ea5c34e84a07ebbd72f7' && github.event.head_commit.message == 'Sample original free public Mac capacity and protected ancestor at 20270101-0407'
     runs-on: xcode-27
     timeout-minutes: 2
     steps:
