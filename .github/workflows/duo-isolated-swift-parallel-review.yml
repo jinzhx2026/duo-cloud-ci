@@ -1,0 +1,113 @@
+name: Duo isolated Linux Swift paper motion and review probes
+on:
+  push:
+    branches:
+      - codex/duo-provision-273-ci
+    paths:
+      - .github/workflows/duo-isolated-swift-parallel-review.yml
+permissions: {}
+jobs:
+  paper-motion:
+    if: >
+      github.repository == 'jinzhx2026/duo-cloud-ci' && github.event.repository.private == false &&
+      github.ref == 'refs/heads/codex/duo-provision-273-ci' && github.run_attempt == '1' &&
+      github.event.created == false && github.event.deleted == false && github.event.forced == false &&
+      github.event.before == '04249a4e7ac740a442c63d6a45c1a9090d3d17d8' && github.event.head_commit.message == 'Verify pinned Swift curl baseline and off-center candidate with syntax probes'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Compare stock and candidate geometry, parse native test sources only
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          unset GH_TOKEN GITHUB_TOKEN || :
+          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+          stage=ENV_HOST
+          work=$(mktemp -d)
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_SWIFT stage=%s result=FAIL\n" "$stage"; fi; rm -rf -- "$work"; exit "$rc"' EXIT
+          cd "$work"
+          for tool in git python3 timeout docker; do
+            command -v "$tool" >/dev/null || { printf 'DUO_SWIFT host_tool_missing=%s\n' "$tool"; exit 1; }
+          done
+          test "$(uname -m)" = x86_64
+          printf 'DUO_SWIFT stage=ENV_HOST result=PASS\n'
+          stage=FETCH
+          git init -q source
+          timeout 180s git -C source -c credential.helper= fetch -q --no-tags --depth=1 https://github.com/jinzhx2026/duo-reader.git 7f5426f349f5f5bbb0e1d28dc44f979191b33129 > fetch.log 2>&1
+          stage=PIN
+          timeout 45s python3 - > pin.log 2>&1 <<'PY'
+          from pathlib import Path
+          import json, subprocess
+          repo='source'
+          package='7f5426f349f5f5bbb0e1d28dc44f979191b33129'
+          assert subprocess.check_output(['git','-C',repo,'rev-parse',package+'^{commit}']).decode().strip()==package
+          for path, blob in {
+              'DuoReader/ReadingWindow.swift':'df8464470469fd4fa812c326450d657ce5c6f25c',
+              'DuoReader/ReaderLayout.swift':'4672ad29ff316274d0978520928bb2db875239a4',
+              'DuoReader/CurlMesh.swift':'7b34341956f5d59ba070547f56433708cafcb71c',
+              'ci/CurlMeshTests.swift':'95a6f75a790af49bc4652aa57d468ede200d2a51',
+              'ci/paper-motion-review/main.swift':'2b870076a126cb03a487e921f8f6dfed6893a939',
+              'ci/paper-motion-review/off-center-tip.patch':'1f288f7323c82cc34884d79c7a253c38b4b29dc2',
+              'ci/duo-fold-review/DuoFoldReviewTests.swift.in':'bd286a3d345bfa1a3041737f1f8be8bf1d68798b',
+              'ci/epub8-phone-position/Seek8.swift.inc':'30b96f447d7db0db4b3968b8083d2d63d766c4aa',
+          }.items():
+              obj=package+':'+path
+              assert subprocess.check_output(['git','-C',repo,'rev-parse',obj]).decode().strip()==blob
+              assert subprocess.check_output(['git','-C',repo,'cat-file','-t',blob]).strip()==b'blob'
+              out=Path('inputs')/path
+              out.parent.mkdir(parents=True,exist_ok=True)
+              out.write_bytes(subprocess.check_output(['git','-C',repo,'show',obj]))
+          PY
+          cd inputs
+          mkdir stock
+          cp DuoReader/CurlMesh.swift stock/
+          git apply --no-index --whitespace=error ci/paper-motion-review/off-center-tip.patch
+          echo '20c9239c6c9780658f9d86fe3a6318b62241782fb659fc88cbab77e68d828e67  DuoReader/CurlMesh.swift' | sha256sum -c -
+          cp ci/duo-fold-review/DuoFoldReviewTests.swift.in Fold.swift
+          (echo 'func probe() {'; cat ci/epub8-phone-position/Seek8.swift.inc; echo '}') > Seek.swift
+          cat > stock/main.swift <<'BASE'
+          import Foundation
+          let layout = ReaderLayout(size: CGSize(width: 951, height: 669), division: CGRect(x: 448, y: 0, width: 44, height: 669), active: true, posture: .partial)
+          let mesh = CurlMesh(progress: 0.5, grab: 0.5, layout: layout)
+          let tip = mesh.vertices[(CurlMesh.rows / 2) * (CurlMesh.columns + 1) + CurlMesh.columns]
+          let error = abs(Double(tip.position.x) * 951 - 475.5)
+          print("STOCK midpointErrorPt", error)
+          precondition(abs(error - 5.5) < 0.05)
+          BASE
+          printf 'DUO_SWIFT stage=PIN result=PASS files=8\n'
+          stage=IMAGE_FETCH
+          image='docker.io/library/swift@sha256:dea1cda968f50709f8a40d68efc84248c2402a12ec03bf2b0ca76cbafc939a39'
+          timeout 180s docker pull "$image" > image.log 2>&1
+          printf 'DUO_SWIFT stage=IMAGE_FETCH result=PASS\n'
+          stage=ISOLATED_SWIFT
+          timeout 175s docker run --rm -i --pull=never --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges --user "$(id -u):$(id -g)" \
+            --tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777,size=512m \
+            --mount "type=bind,src=$PWD,dst=/fixtures,readonly" --workdir /fixtures \
+            -e HOME=/tmp -e CLANG_MODULE_CACHE_PATH=/tmp/module-cache "$image" /bin/bash -se <<'SWIFT'
+          set -euo pipefail
+          stage=ENV_CONTAINER
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_SWIFT stage=%s result=FAIL\n" "$stage"; fi; exit "$rc"' EXIT
+          test "$(uname -m)" = x86_64
+          command -v swiftc >/dev/null || { printf 'DUO_SWIFT swiftc=NOT_FOUND\n'; exit 1; }
+          stage=SWIFT_VERSION
+          swiftc --version > /tmp/toolchain
+          grep -Eq 'Swift version 6\.4\.3([[:space:]]|$)' /tmp/toolchain
+          grep -Eq '^Target: x86_64-.*linux' /tmp/toolchain
+          printf 'DUO_SWIFT stage=SWIFT_VERSION swift=6.4.3 platform=linux-x86_64 result=PASS\n'
+          stage=STOCK
+          timeout 50s swiftc -swift-version 5 DuoReader/ReadingWindow.swift DuoReader/ReaderLayout.swift stock/CurlMesh.swift stock/main.swift -o /tmp/baseline
+          timeout 8s /tmp/baseline
+          stage=CANDIDATE
+          timeout 55s swiftc -swift-version 5 DuoReader/ReadingWindow.swift DuoReader/ReaderLayout.swift DuoReader/CurlMesh.swift ci/CurlMeshTests.swift ci/paper-motion-review/main.swift -o /tmp/curl
+          printf 'DUO_SWIFT stage=COMPILE result=PASS scope=CURL_ONLY\n'
+          stage=FIXTURE
+          timeout 35s /tmp/curl | tee /tmp/curl.log
+          grep -Fqx 'CurlMesh held tips: 480 spread poses including measured spine crossings passed' /tmp/curl.log
+          printf 'DUO_SWIFT stage=FIXTURE result=PASS scope=FOUNDATION_ONLY\n'
+          stage=PARSE
+          timeout 10s swiftc -frontend -parse -target arm64-apple-ios27.3-simulator -D HAS_XCUI_HINGE -D SHELF76 -D DUO_FOLD_REVIEW Fold.swift
+          timeout 10s swiftc -frontend -parse Seek.swift
+          printf 'DUO_SWIFT stage=PARSE result=PASS scope=FOLD_AND_SEEK_FRAGMENT_SYNTAX_ONLY\n'
+          SWIFT
