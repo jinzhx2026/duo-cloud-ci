@@ -1,0 +1,53 @@
+name: Duo MacRunner isolated metadata precheck 20270101
+on:
+  push:
+    branches: [codex/macrunner-metadata-only-20270101]
+    paths: [.github/workflows/duo-macrunner-isolated-metadata-20270101.yml]
+permissions: {}
+concurrency:
+  group: duo-macrunner-isolated-metadata-20270101
+  cancel-in-progress: false
+jobs:
+  allocation-and-root:
+    if: >-
+      github.repository == 'jinzhx2026/duo-cloud-ci' && github.event.repository.private == false &&
+      github.ref == 'refs/heads/codex/macrunner-metadata-only-20270101' && github.run_attempt == '1' &&
+      github.event.created == false && github.event.deleted == false && github.event.forced == false &&
+      github.event.before == 'c7e4ec75fbceb6fbd2763e2c5c7d78665eba7b56' && github.event.head_commit.message == 'MacRunner one-time isolated metadata precheck 20270101'
+    runs-on: [macrunner, self-hosted, macos, arm64]
+    timeout-minutes: 2
+    steps:
+      - name: Observe vendor allocation and two physical ancestors only
+        shell: /bin/bash --noprofile --norc -e {0}
+        run: |
+          set +x
+          set -euo pipefail
+          export LC_ALL=C
+          if [[ "${RUNNER_ENVIRONMENT:-}" != self-hosted || "${RUNNER_NAME:-}" != macrunner-* || "${RUNNER_OS:-}" != macOS || "${RUNNER_ARCH:-}" != ARM64 ]]; then
+            printf 'DUO_MACRUNNER outcome=UNEXPECTED_RUNNER scope=ALLOCATION_ONLY\n'
+            exit 1
+          fi
+          arch=$(/usr/bin/uname -m)
+          version=$(/usr/bin/sw_vers -productVersion)
+          if [[ "$arch" != arm64 || ! "$version" =~ ^(26|27)\.[0-9]+(\.[0-9]+)?$ ]]; then
+            printf 'DUO_MACRUNNER outcome=UNEXPECTED_OS_OR_ARCH scope=ALLOCATION_ONLY\n'
+            exit 1
+          fi
+          printf 'DUO_MACRUNNER outcome=ALLOCATED os_major=%s arch=arm64 scope=ANCESTOR_METADATA_ONLY\n' "${version%%.*}"
+          for path in / /Applications; do
+            case "$path" in
+              /) phase=ROOT ;;
+              /Applications) phase=APPLICATIONS ;;
+            esac
+            if [[ -L "$path" || ! -d "$path" ]]; then printf 'DUO_MACRUNNER phase=%s outcome=NOT_PHYSICAL_HOLD\n' "$phase"; exit 0; fi
+            if ! row=$(/usr/bin/stat -f '%u %p' "$path"); then printf 'DUO_MACRUNNER phase=%s outcome=STAT_HOLD\n' "$phase"; exit 0; fi
+            read -r owner mode extra <<< "$row"
+            if [[ ! $owner =~ ^[0-9]+$ || ! $mode =~ ^[0-7]{3,8}$ || -n $extra ]]; then printf 'DUO_MACRUNNER phase=%s outcome=METADATA_HOLD\n' "$phase"; exit 0; fi
+            if [[ "$owner" != 0 ]]; then printf 'DUO_MACRUNNER phase=%s outcome=NON_ROOT_HOLD\n' "$phase"; exit 0; fi
+            if (( (8#$mode & 0002) != 0 )); then printf 'DUO_MACRUNNER phase=%s outcome=WORLD_WRITE_HOLD\n' "$phase"; exit 0; fi
+            if (( (8#$mode & 0020) != 0 )); then printf 'DUO_MACRUNNER phase=%s outcome=GROUP_WRITE_HOLD\n' "$phase"; exit 0; fi
+            if ! listing=$(/bin/ls -lde "$path"); then printf 'DUO_MACRUNNER phase=%s outcome=ACL_QUERY_HOLD\n' "$phase"; exit 0; fi
+            if [[ $listing == *$'\n'* ]]; then printf 'DUO_MACRUNNER phase=%s outcome=EXTENDED_ACL_HOLD\n' "$phase"; exit 0; fi
+            printf 'DUO_MACRUNNER phase=%s outcome=METADATA_OBSERVED\n' "$phase"
+          done
+          printf 'DUO_MACRUNNER phase=END outcome=ANCESTORS_ONLY no_xcode=YES no_product=YES\n'
