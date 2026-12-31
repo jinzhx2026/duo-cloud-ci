@@ -1,0 +1,53 @@
+name: Duo original free public Mac capacity and ancestor drift
+on:
+  push:
+    branches: [codex/duo-provision-273-ci]
+    paths: [.github/workflows/duo-public-xcode27-capacity-drift-1143.yml]
+permissions: {}
+concurrency:
+  group: duo-original-public-mac-capacity-drift
+  cancel-in-progress: false
+jobs:
+  allocation-and-root:
+    if: >-
+      github.repository == 'jinzhx2026/duo-cloud-ci' && github.event.repository.private == false &&
+      github.ref == 'refs/heads/codex/duo-provision-273-ci' && github.run_attempt == '1' &&
+      github.event.created == false && github.event.deleted == false && github.event.forced == false &&
+      github.event.before == '7cd9ad0a6fdd0be26b1cd8d25f473d573d94ab58' && github.event.head_commit.message == 'Sample original free public Mac capacity and protected ancestor at 1143'
+    runs-on: xcode-27
+    timeout-minutes: 2
+    steps:
+      - name: Observe fresh standard allocation and two physical ancestors only
+        shell: /bin/bash --noprofile --norc -e {0}
+        run: |
+          set +x
+          set -euo pipefail
+          export LC_ALL=C
+          if [[ "${RUNNER_ENVIRONMENT:-}" != github-hosted || "${RUNNER_OS:-}" != macOS || "${RUNNER_ARCH:-}" != ARM64 ]]; then
+            printf 'DUO_ORIGINAL_MAC outcome=UNEXPECTED_RUNNER scope=ALLOCATION_ONLY\n'
+            exit 1
+          fi
+          arch=$(/usr/bin/uname -m)
+          version=$(/usr/bin/sw_vers -productVersion)
+          if [[ "$arch" != arm64 || ! "$version" =~ ^(26|27)\.[0-9]+(\.[0-9]+)?$ ]]; then
+            printf 'DUO_ORIGINAL_MAC outcome=UNEXPECTED_OS_OR_ARCH scope=ALLOCATION_ONLY\n'
+            exit 1
+          fi
+          printf 'DUO_ORIGINAL_MAC outcome=ALLOCATED os_major=%s arch=arm64 scope=ANCESTOR_METADATA_ONLY\n' "${version%%.*}"
+          for path in / /Applications; do
+            case "$path" in
+              /) phase=ROOT ;;
+              /Applications) phase=APPLICATIONS ;;
+            esac
+            if [[ -L "$path" || ! -d "$path" ]]; then printf 'DUO_ORIGINAL_MAC phase=%s outcome=NOT_PHYSICAL_HOLD\n' "$phase"; exit 0; fi
+            if ! row=$(/usr/bin/stat -f '%u %p' "$path"); then printf 'DUO_ORIGINAL_MAC phase=%s outcome=STAT_HOLD\n' "$phase"; exit 0; fi
+            read -r owner mode extra <<< "$row"
+            if [[ ! $owner =~ ^[0-9]+$ || ! $mode =~ ^[0-7]{3,8}$ || -n $extra ]]; then printf 'DUO_ORIGINAL_MAC phase=%s outcome=METADATA_HOLD\n' "$phase"; exit 0; fi
+            if [[ "$owner" != 0 ]]; then printf 'DUO_ORIGINAL_MAC phase=%s outcome=NON_ROOT_HOLD\n' "$phase"; exit 0; fi
+            if (( (8#$mode & 0002) != 0 )); then printf 'DUO_ORIGINAL_MAC phase=%s outcome=WORLD_WRITE_HOLD\n' "$phase"; exit 0; fi
+            if (( (8#$mode & 0020) != 0 )); then printf 'DUO_ORIGINAL_MAC phase=%s outcome=GROUP_WRITE_HOLD\n' "$phase"; exit 0; fi
+            if ! listing=$(/bin/ls -lde "$path"); then printf 'DUO_ORIGINAL_MAC phase=%s outcome=ACL_QUERY_HOLD\n' "$phase"; exit 0; fi
+            if [[ $listing == *$'\n'* ]]; then printf 'DUO_ORIGINAL_MAC phase=%s outcome=EXTENDED_ACL_HOLD\n' "$phase"; exit 0; fi
+            printf 'DUO_ORIGINAL_MAC phase=%s outcome=METADATA_OBSERVED\n' "$phase"
+          done
+          printf 'DUO_ORIGINAL_MAC phase=END outcome=ANCESTORS_ONLY no_xcode=YES no_product=YES\n'
