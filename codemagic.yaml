@@ -1442,3 +1442,72 @@ workflows:
       - reader/citation-proof/*.txt
       - reader/citation-proof/*.tsv
       - reader/citation-proof/Open.xcresult.zip
+
+  metadata_protected_273_only_20261231:
+    name: Metadata only - protected Mac 27.3 precheck 20261231
+    instance_type: mac_mini_m2
+    max_build_duration: 2
+    inputs:
+      expected_sha:
+        description: Exact 40 lowercase hexadecimal commit SHA of this independent CI main
+        type: string
+    environment:
+      xcode: "27.3"
+      vars:
+        EXPECTED_CI_SHA: "${{ inputs.expected_sha }}"
+        CM_RECURSIVE_SUBMODULE_INIT: "false"
+    scripts:
+      - name: Verify immutable CI checkout and protected ancestor metadata only
+        script: |
+          #!/bin/bash
+          set -euo pipefail
+          hold() { printf 'HOLD %s\n' "$1"; exit 42; }
+          expected="${EXPECTED_CI_SHA:-}"
+          [[ "$expected" =~ ^[0-9a-f]{40}$ ]] || hold INVALID_EXPECTED_SHA
+          [[ "${CM_COMMIT:-}" == "$expected" ]] || hold CM_COMMIT_MISMATCH
+          [[ "${CM_TRIGGER_SOURCE:-}" == api && "${CM_PULL_REQUEST:-}" == false && "${CM_BRANCH:-}" == main ]] || hold TRIGGER_OR_BRANCH_MISMATCH
+          [[ "${CM_WORKFLOW_NAME:-}" == 'Metadata only - protected Mac 27.3 precheck 20261231' ]] || hold WORKFLOW_MISMATCH
+          [[ -n "${CM_BUILD_DIR:-}" && -d "$CM_BUILD_DIR" ]] || hold BUILD_DIR_MISSING
+          cd -- "$CM_BUILD_DIR" || hold BUILD_DIR_UNAVAILABLE
+          [[ -d .git && ! -L .git && -f .git/HEAD && ! -L .git/HEAD ]] || hold GIT_METADATA_UNAVAILABLE
+          IFS= read -r head < .git/HEAD || hold HEAD_READ_FAILED
+          if [[ "$head" == 'ref: refs/heads/main' ]]; then
+            if [[ -e .git/refs/heads/main ]]; then
+              [[ -d .git/refs && ! -L .git/refs && -d .git/refs/heads && ! -L .git/refs/heads && -f .git/refs/heads/main && ! -L .git/refs/heads/main ]] || hold HEAD_REF_UNSAFE
+              IFS= read -r head < .git/refs/heads/main || hold HEAD_REF_READ_FAILED
+            else
+              [[ -f .git/packed-refs && ! -L .git/packed-refs ]] || hold HEAD_REF_MISSING
+              head=$(/usr/bin/awk '$2=="refs/heads/main"{n++;h=$1} END{if(n==1) print h;else exit 1}' .git/packed-refs) || hold HEAD_PACKED_REF_AMBIGUOUS
+            fi
+          fi
+          [[ "$head" =~ ^[0-9a-f]{40}$ && "$head" == "$expected" ]] || hold GIT_HEAD_MISMATCH
+          printf 'EXACT_CI_HEAD %s\n' "$head"
+          [[ "$(/usr/bin/uname -s)" == Darwin && "$(/usr/bin/uname -m)" == arm64 ]] || hold NOT_DARWIN_ARM64
+          /usr/bin/sw_vers
+          check_dir() {
+            local p="$1" info uid mode rest acl perms
+            [[ -d "$p" && ! -L "$p" ]] || hold "NOT_PHYSICAL_DIR $p"
+            info=$(/usr/bin/stat -f '%u %OLp' "$p") || hold "STAT_FAILED $p"
+            IFS=' ' read -r uid mode rest <<< "$info"
+            [[ "$uid" == 0 && "$mode" =~ ^[0-7]{3,4}$ && -z "${rest:-}" ]] || hold "OWNER_OR_MODE_UNVERIFIED $p"
+            printf 'ANCESTOR %s uid=%s mode=%s\n' "$p" "$uid" "$mode"
+            (( (8#$mode & 8#22) == 0 )) || hold "GROUP_OR_WORLD_WRITE $p"
+            acl=$(/bin/ls -lde "$p") || hold "ACL_CHECK_FAILED $p"
+            [[ "$acl" != *$'\n'* ]] || hold "ACL_PRESENT_OR_AMBIGUOUS $p"
+            IFS=' ' read -r perms rest <<< "$acl"
+            [[ "$perms" =~ ^d[rwxStTs-]{9}@?$ ]] || hold "ACL_OR_MODE_AMBIGUOUS $p"
+          }
+          for p in / /Applications /System /System/Volumes /System/Volumes/Data /System/Volumes/Data/Applications; do
+            check_dir "$p"
+          done
+          x=/Applications/Xcode-27.3.app
+          physical=/System/Volumes/Data/Applications/Xcode-27.3.app
+          for suffix in '' /Contents /Contents/Developer; do
+            check_dir "$x$suffix"
+            check_dir "$physical$suffix"
+            a=$(/usr/bin/stat -f '%d:%i' "$x$suffix") || hold IDENTITY_UNVERIFIED
+            b=$(/usr/bin/stat -f '%d:%i' "$physical$suffix") || hold IDENTITY_UNVERIFIED
+            [[ "$a" == "$b" ]] || hold "PHYSICAL_ALIAS_MISMATCH $suffix"
+          done
+          printf 'PASS_METADATA_ONLY; Xcode, SDK, simulator and app were NOT run.\n'
+          exit 43
