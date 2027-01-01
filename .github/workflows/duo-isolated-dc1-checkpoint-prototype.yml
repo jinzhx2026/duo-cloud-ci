@@ -1,0 +1,362 @@
+name: Duo isolated DC1 atomic checkpoint prototype
+on:
+  push:
+    branches: [codex/duo-dc1-checkpoint-prototype-independent]
+    paths: [.github/workflows/duo-isolated-dc1-checkpoint-prototype.yml]
+permissions: {}
+concurrency:
+  group: duo-isolated-dc1-checkpoint-prototype
+  cancel-in-progress: false
+jobs:
+  dc1:
+    if: >-
+      github.repository == 'jinzhx2026/duo-cloud-ci' && github.event.repository.private == false &&
+      github.ref == 'refs/heads/codex/duo-dc1-checkpoint-prototype-independent' && github.run_attempt == '1' &&
+      github.event.created == false && github.event.deleted == false && github.event.forced == false &&
+      github.event.before == '0c8ad985889edfef7a5e9fbc36c5da8a1d6c9c2d' && github.event.head_commit.message == 'Run isolated DC1 atomic checkpoint prototype'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Compile independent checkpoint with exact stock record; actual independent processes
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          unset GH_TOKEN GITHUB_TOKEN || :
+          t=$(mktemp -d)
+          stage=PIN
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_DC1 stage=%s result=FAIL\n" "$stage"; fi; rm -rf -- "$t"; exit "$rc"' EXIT
+          cd "$t"
+          test "$(uname -m)" = x86_64
+          mkdir fixtures
+          base=https://raw.githubusercontent.com/jinzhx2026/duo-reader/1cede001a6f0767e31b81f4980e47b206ff31c60
+          verify() {
+            local name=$1 size=$2 digest=$3 blob=$4
+            test "$(wc -c < "fixtures/$name")" = "$size"
+            printf '%s  %s\n' "$digest" "fixtures/$name" | sha256sum --check --status
+            test "$(git hash-object "fixtures/$name")" = "$blob"
+          }
+          fetch() {
+            local path=$1 size=$2 digest=$3 blob=$4
+            local name=${path##*/}
+            curl --fail --silent --show-error --proto '=https' --tlsv1.2 --max-time 25 "$base/$path" --output "fixtures/$name"
+            verify "$name" "$size" "$digest" "$blob"
+          }
+          fetch DuoReader/ReadingRecord.swift 12067 40c79d5555da9e434909d1d8bac2b9c154ac77b8a302c0487e07d2e133402061 fd912b6e91bb853492c786a1d42407eb2593cd69
+          fetch DuoReader/ReaderLayout.swift 7874 bbbb19ece7feccdeda32f6e30ef46f73dc7691626114ea06693daf724d857e54 4672ad29ff316274d0978520928bb2db875239a4
+          fetch DuoReader/ReadingWindow.swift 5732 283af67148adc1935d3647b3dd2e8d05cf2cd2c711884a03e42c03f7d421a462 df8464470469fd4fa812c326450d657ce5c6f25c
+          cat > fixtures/CheckpointFile.swift <<'HELPER'
+          import Foundation
+          
+          // Independent synthetic prototype. Requires a trusted private directory and
+          // one serialized writer. Atomic rename is not multi-writer CAS, fsync or
+          // a claim about crash/power-loss durability. Never used by the App.
+          struct CheckpointFile {
+              enum Failure: Error, Equatable {
+                  case invalidSlot, missing, ownerMismatch, unsupportedVersion, malformed, stale
+              }
+              private struct Envelope: Codable {
+                  let version: Int
+                  let owner: String
+                  let revision: UInt64
+                  let payload: Data
+              }
+              private struct Header: Decodable { let version: Int }
+              struct Snapshot {
+                  let revision: UInt64
+                  let record: ReadingRecord
+              }
+              // Private synthetic test only, not a generic filesystem API.
+              let url: URL
+              let owner: String
+          
+              init(root: URL, slot: String, owner: String) throws {
+                  let fixedRoot = ProcessInfo.processInfo.environment["DC1_SYNTHETIC_ROOT"]
+                  let path = root.standardizedFileURL.path
+                  let parts = root.standardizedFileURL.pathComponents
+                  let final = root.lastPathComponent
+                  let suffix = final.dropFirst("dc1-store.".count)
+                  let canonical = root.standardizedFileURL.resolvingSymlinksInPath().path
+                  let allowed: [String: String] = ["a": "synthetic.checkpoint.a", "b": "synthetic.checkpoint.b",
+                                                   "bad": "synthetic.checkpoint.a", "wrong-owner": "synthetic.checkpoint.b"]
+                  var isDirectory: ObjCBool = false
+                  guard root.isFileURL, fixedRoot == path, root.path == path, canonical == path,
+                        parts.count == 3, parts[1] == "tmp", final.hasPrefix("dc1-store."),
+                        suffix.utf8.count == 6, suffix.utf8.allSatisfy({
+                            (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0)
+                        }),
+                        FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory), isDirectory.boolValue,
+                        let expected = allowed[slot], expected.utf8.elementsEqual(owner.utf8) else {
+                      throw Failure.invalidSlot
+                  }
+                  self.url = root.appendingPathComponent(slot + ".json")
+                  self.owner = owner
+              }
+          
+              private func decode(_ bytes: Data) throws -> Snapshot {
+                  // Unknown schema holds instead of silently overwriting an old file.
+                  guard let header = try? JSONDecoder().decode(Header.self, from: bytes) else { throw Failure.malformed }
+                  guard header.version == 1 else { throw Failure.unsupportedVersion }
+                  guard let envelope = try? JSONDecoder().decode(Envelope.self, from: bytes),
+                        envelope.revision > 0 else { throw Failure.malformed }
+                  guard envelope.owner.utf8.elementsEqual(owner.utf8) else { throw Failure.ownerMismatch }
+                  guard let record = try? JSONDecoder().decode(ReadingRecord.self, from: envelope.payload)
+                  else { throw Failure.malformed }
+                  for mark in record.passageBookmarks {
+                      guard mark.edition.utf8.elementsEqual(owner.utf8) else { throw Failure.ownerMismatch }
+                  }
+                  if let raw = record.flowPosition {
+                      guard let mark = try? JSONDecoder().decode(PassageLocation.self, from: raw)
+                      else { throw Failure.malformed }
+                      guard mark.edition.utf8.elementsEqual(owner.utf8) else { throw Failure.ownerMismatch }
+                  }
+                  return Snapshot(revision: envelope.revision, record: record)
+              }
+          
+              func read() throws -> Snapshot {
+                  do { return try decode(Data(contentsOf: url)) }
+                  catch let error as CocoaError where error.code == .fileReadNoSuchFile { throw Failure.missing }
+              }
+          
+              @discardableResult
+              private func persist(_ record: ReadingRecord, revision: UInt64) throws -> Snapshot {
+                  let payload = try JSONEncoder().encode(record)
+                  let bytes = try JSONEncoder().encode(Envelope(version: 1, owner: owner,
+                                                                 revision: revision, payload: payload))
+                  let verified = try decode(bytes)
+                  try bytes.write(to: url, options: .atomic)
+                  return verified
+              }
+          
+              // No implicit empty record on corrupted data; initialization is explicit.
+              @discardableResult
+              func initialize(_ record: ReadingRecord) throws -> Snapshot {
+                  do {
+                      _ = try read()
+                      throw Failure.stale
+                  } catch Failure.missing {
+                      return try persist(record, revision: 1)
+                  }
+              }
+          
+              private func mutate(expected: UInt64, _ change: (inout ReadingRecord) -> Void) throws -> Snapshot {
+                  let latest = try read()
+                  guard latest.revision == expected, expected < UInt64.max else { throw Failure.stale }
+                  var current = latest.record
+                  change(&current)
+                  return try persist(current, revision: expected + 1)
+              }
+          
+              // Deliberately not a whole stale-record writer. Keep latest annotations,
+              // visits, excerpts and pins. Flow anchor validation is owner-only above;
+              // content revision/offset validity must be confirmed by actual reader.
+              @discardableResult
+              func position(expected: UInt64, page: Int, continuous: Bool?, flowPoints: Int?, flowPosition: Data?) throws -> Snapshot {
+                  guard page >= 0 else { throw Failure.malformed }
+                  return try mutate(expected: expected) {
+                      $0.page = page
+                      $0.continuous = continuous
+                      $0.flowPoints = flowPoints
+                      $0.flowPosition = flowPosition
+                  }
+              }
+          
+              @discardableResult
+              func annotate(expected: UInt64, page: Int, value: ReadingAnnotation) throws -> Snapshot {
+                  guard page >= 0 else { throw Failure.malformed }
+                  return try mutate(expected: expected) { $0.annotate(page, value) }
+              }
+          }
+          HELPER
+          verify CheckpointFile.swift 5684 e45dc53522d979345d262ae51d917f70110468a0c294a6f82d5cd194f0e14a35 af1b17d9f1fc48fc2fa77a789482935b9bec5cc6
+          cat > fixtures/main.swift <<'FIXTURE'
+          import Foundation
+          let args = CommandLine.arguments
+          guard args.count == 3, ["write","read"].contains(args[1]), args[2].hasPrefix("/tmp/dc1-store.") else { exit(1) }
+          let mode = args[1], root = URL(fileURLWithPath: args[2], isDirectory: true)
+          guard ProcessInfo.processInfo.environment["DC1_SYNTHETIC_ROOT"] == root.path else { exit(1) }
+          let aOwner = "synthetic.checkpoint.a", bOwner = "synthetic.checkpoint.b"
+          let a = try CheckpointFile(root: root, slot: "a", owner: aOwner)
+          let b = try CheckpointFile(root: root, slot: "b", owner: bOwner)
+          let body = ContinuousText(["甲页。", "乙页灯塔。", "丙页回信。"])
+          let anchor = body.starts[2]
+          var count = 0
+          func expect(_ ok: Bool, _ name: String) {
+              guard ok else { print("DC1_FAIL \(mode) case=\(name)"); exit(1) }
+              count += 1
+              print("DC1_PASS \(mode) case=\(name)")
+          }
+          func reject(_ expected: CheckpointFile.Failure, _ name: String, _ work: () throws -> Void) {
+              do { try work(); expect(false, name) }
+              catch let issue as CheckpointFile.Failure { expect(issue == expected, name) }
+              catch { expect(false, name) }
+          }
+          func bytes(_ store: CheckpointFile) throws -> Data { try Data(contentsOf: store.url) }
+          func note(_ text: String) -> ReadingAnnotation {
+              ReadingAnnotation(text: text, important: false, quote: "灯塔", subject: "灯塔")
+          }
+          func makeRecord(_ owner: String) -> ReadingRecord {
+              var record = ReadingRecord(page: 1)
+              record.continuous = true
+              record.flowPoints = 22
+              record.addPassage(body.mark(at: body.starts[1], edition: owner)!)
+              record.visit(ReadingWindow(count: 3, spread: false, anchor: 1))
+              record.toggleBookmark()
+              record.annotate(1, note("first"))
+              return record
+          }
+          print("DC1_PID \(mode)=\(ProcessInfo.processInfo.processIdentifier)")
+          if mode == "write" {
+              reject(.missing, "explicit-missing") { _ = try a.read() }
+              reject(.invalidSlot, "slot-path-rejected") { _ = try CheckpointFile(root: root, slot: "../x", owner: aOwner) }
+              reject(.invalidSlot, "wrong-owner-slot-rejected") { _ = try CheckpointFile(root: root, slot: "a", owner: bOwner) }
+              reject(.invalidSlot, "wrong-root-rejected") { _ = try CheckpointFile(root: root.deletingLastPathComponent(), slot: "a", owner: aOwner) }
+              expect(try a.initialize(makeRecord(aOwner)).revision == 1, "a-initialize")
+              expect(try b.initialize(makeRecord(bOwner)).revision == 1, "b-initialize")
+              let beforeB = try bytes(b)
+              reject(.stale, "existing-file-not-overwritten") { _ = try a.initialize(ReadingRecord()) }
+              let first = try a.read()
+              expect(first.record.page == 1 && first.record.notes[1]?.text == "first", "initial-record")
+              let saved = try a.annotate(expected: first.revision, page: 1, value: note("newer"))
+              expect(saved.revision == 2 && saved.record.notes[1]?.text == "newer", "fresh-note")
+              let afterNote = try bytes(a)
+              reject(.stale, "reject-stale-position") {
+                  _ = try a.position(expected: first.revision, page: 0, continuous: true, flowPoints: 21, flowPosition: nil)
+              }
+              expect(try bytes(a) == afterNote, "stale-position-no-write")
+              var draft = saved.record
+              expect(body.resume(at: anchor, edition: aOwner, into: &draft), "stock-flow-source-resume")
+              let moved = try a.position(expected: saved.revision, page: draft.page, continuous: draft.continuous,
+                                         flowPoints: 24, flowPosition: draft.flowPosition)
+              expect(moved.revision == 3 && moved.record.page == 2 && moved.record.flowPoints == 24, "fresh-position")
+              expect(moved.record.notes == saved.record.notes && moved.record.seen == saved.record.seen &&
+                     moved.record.bookmarks == saved.record.bookmarks &&
+                     moved.record.passageBookmarks == saved.record.passageBookmarks, "position-keeps-annotation-and-pins")
+              let afterMove = try bytes(a)
+              reject(.stale, "reject-stale-note") { _ = try a.annotate(expected: 2, page: 1, value: note("stale")) }
+              expect(try bytes(a) == afterMove, "stale-note-no-write")
+              let cleared = try a.annotate(expected: 3, page: 1, value: note(""))
+              expect(cleared.revision == 4 && cleared.record.notes.isEmpty && cleared.record.page == 2 &&
+                     cleared.record.flowPosition == moved.record.flowPosition, "explicit-delete-keeps-position")
+              let final = try a.annotate(expected: 4, page: 2, value: note("last"))
+              expect(final.revision == 5 && final.record.notes[2]?.text == "last", "new-note-after-delete")
+              expect(try bytes(b) == beforeB, "other-owner-unchanged")
+              let badOwner = try CheckpointFile(root: root, slot: "wrong-owner", owner: bOwner)
+              // Copy only the synthetic envelope into the isolated negative slot.
+              try bytes(a).write(to: badOwner.url)
+              reject(.ownerMismatch, "wrong-envelope-owner") { _ = try badOwner.read() }
+              let finalBytes = try bytes(a)
+              reject(.ownerMismatch, "wrong-flow-owner") {
+                  let wrong = body.mark(at: anchor, edition: bOwner)!
+                  _ = try a.position(expected: 5, page: 2, continuous: true, flowPoints: 24,
+                                     flowPosition: JSONEncoder().encode(wrong))
+              }
+              expect(try bytes(a) == finalBytes, "wrong-flow-owner-no-write")
+              // Dedicated synthetic negatives; neither positive owner is altered.
+              let bad = try CheckpointFile(root: root, slot: "bad", owner: aOwner)
+              let malformed = Data("not-json".utf8)
+              try malformed.write(to: bad.url)
+              reject(.malformed, "malformed-hold") { _ = try bad.initialize(ReadingRecord()) }
+              expect(try bytes(bad) == malformed, "malformed-not-replaced")
+              let original = try JSONSerialization.jsonObject(with: finalBytes) as! [String: Any]
+              var future = original
+              future["version"] = 2
+              let futureBytes = try JSONSerialization.data(withJSONObject: future)
+              try futureBytes.write(to: bad.url)
+              reject(.unsupportedVersion, "unknown-schema-hold") { _ = try bad.initialize(ReadingRecord()) }
+              expect(try bytes(bad) == futureBytes, "future-not-replaced")
+              var invalid = original
+              invalid["payload"] = Data("not-record-json".utf8).base64EncodedString()
+              let invalidBytes = try JSONSerialization.data(withJSONObject: invalid)
+              try invalidBytes.write(to: bad.url)
+              reject(.malformed, "invalid-record-payload-hold") { _ = try bad.read() }
+              expect(try bytes(bad) == invalidBytes, "invalid-payload-not-replaced")
+              print("DC1_WRITE_PASS cases=\(count) NORMAL_EXIT")
+          } else {
+              let reopened = try a.read(), other = try b.read()
+              expect(reopened.revision == 5 && other.revision == 1, "persisted-owner-revisions")
+              expect(reopened.record.page == 2 && reopened.record.flowPoints == 24 &&
+                     reopened.record.continuous == true, "persisted-mode-position-font")
+              let location = try JSONDecoder().decode(PassageLocation.self, from: reopened.record.flowPosition!)
+              expect(location.edition == aOwner && body.locate(location, edition: aOwner) == anchor, "persisted-flow-owner-and-exact-offset")
+              expect(reopened.record.notes.count == 1 && reopened.record.notes[2]?.text == "last" &&
+                     reopened.record.notes[1] == nil, "persisted-new-note-and-deletion")
+              expect(reopened.record.bookmarks == [1] && reopened.record.seen == [1] &&
+                     reopened.record.passageBookmarks.count == 1 &&
+                     reopened.record.passageBookmarks[0].edition == aOwner, "persisted-independent-pins-and-visits")
+              expect(other.record == makeRecord(bOwner), "other-owner-exact-stock-record")
+              let badOwner = try CheckpointFile(root: root, slot: "wrong-owner", owner: bOwner)
+              reject(.ownerMismatch, "fresh-reader-owner-rejected") { _ = try badOwner.read() }
+              let bad = try CheckpointFile(root: root, slot: "bad", owner: aOwner)
+              reject(.malformed, "fresh-reader-corrupt-held") { _ = try bad.read() }
+              print("DC1_READ_PASS cases=\(count) SEPARATE_PROCESS")
+          }
+          FIXTURE
+          verify main.swift 7736 51485ef5654c67da05b5263ad3015e923a7baee013d91f0fd6d3274a75e69cc1 41224e9873f03cb17cc0bac976c8663db0f44828
+          test "$(find fixtures -type f | wc -l)" = 5
+          printf 'DUO_DC1 stage=STOCK_PIN result=PASS stock_exact=YES candidate_only=YES\n'
+          stage=IMAGE
+          image=docker.io/library/swift@sha256:dea1cda968f50709f8a40d68efc84248c2402a12ec03bf2b0ca76cbafc939a39
+          timeout 160s docker pull -q "$image" >image.log 2>&1
+          stage=ISOLATED
+          timeout 260s docker run --rm -i --pull=never --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges --user "$(id -u):$(id -g)" \
+            --tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777,size=512m \
+            --mount "type=bind,src=$PWD/fixtures,dst=/fixtures,readonly" --workdir /fixtures \
+            -e HOME=/tmp -e XDG_CONFIG_HOME=/tmp -e CLANG_MODULE_CACHE_PATH=/tmp/module-cache "$image" /bin/bash -se <<'SWIFT'
+          set -euo pipefail
+          stage=VERSION
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_DC1 stage=%s result=FAIL\n" "$stage"; fi; exit "$rc"' EXIT
+          test "$(uname -m)" = x86_64
+          swiftc --version > /tmp/toolchain
+          grep -Eq 'Swift version 6\.4\.3([[:space:]]|$)' /tmp/toolchain
+          grep -Eq '^Target: x86_64-.*linux' /tmp/toolchain
+          printf 'DUO_DC1 stage=VERSION swift=6.4.3 platform=linux-x86_64 result=PASS\n'
+          stage=COMPILE
+          rc=0
+          timeout 110s swiftc -swift-version 5 -module-cache-path /tmp/module-cache ReadingRecord.swift ReaderLayout.swift ReadingWindow.swift CheckpointFile.swift main.swift -o /tmp/dc1-fixture >/tmp/compile.log 2>&1 || rc=$?
+          if [ "$rc" -ne 0 ]; then
+            grep -Eo '(ReadingRecord|ReaderLayout|ReadingWindow|CheckpointFile|main)\.swift:[0-9]+:[0-9]+: (error|warning)' /tmp/compile.log | sort -u | head -12 || :
+            printf 'DUO_DC1 compile_exit=%s\n' "$rc"
+            exit "$rc"
+          fi
+          printf 'DUO_DC1 stage=COMPILE result=PASS\n'
+          stage=WRITER
+          store=$(mktemp -d /tmp/dc1-store.XXXXXX)
+          export DC1_SYNTHETIC_ROOT="$store"
+          test "$(find "$store" -type f | wc -l)" = 0
+          /tmp/dc1-fixture write "$store" > /tmp/dc1-write.log 2>&1 &
+          writer=$!
+          rc=0
+          wait "$writer" || rc=$?
+          if [ "$rc" -ne 0 ]; then
+            grep -E '^DC1_FAIL write case=[A-Za-z0-9-]+$' /tmp/dc1-write.log || :
+            printf 'DUO_DC1 writer_exit=%s\n' "$rc"; exit "$rc"
+          fi
+          test "$(grep -c "^DC1_PID write=$writer$" /tmp/dc1-write.log)" = 1
+          test "$(grep -c '^DC1_PASS write case=' /tmp/dc1-write.log)" = 28
+          test "$(tail -n1 /tmp/dc1-write.log)" = 'DC1_WRITE_PASS cases=28 NORMAL_EXIT'
+          if kill -0 "$writer" 2>/dev/null; then exit 1; fi
+          printf 'DUO_DC1 stage=WRITER result=PASS normal_exit=YES writer_pid=%s\n' "$writer"
+          test "$(find "$store" -type f | wc -l)" = 4
+          find "$store" -type f -print0 | sort -z | xargs -0 -r sha256sum > /tmp/dc1-before.sha
+          stage=READER
+          /tmp/dc1-fixture read "$store" > /tmp/dc1-read.log 2>&1 &
+          reader=$!
+          rc=0
+          wait "$reader" || rc=$?
+          test "$writer" != "$reader"
+          if [ "$rc" -ne 0 ]; then
+            grep -E '^DC1_FAIL read case=[A-Za-z0-9-]+$' /tmp/dc1-read.log || :
+            printf 'DUO_DC1 reader_exit=%s\n' "$rc"; exit "$rc"
+          fi
+          test "$(grep -c "^DC1_PID read=$reader$" /tmp/dc1-read.log)" = 1
+          test "$(grep -c '^DC1_PASS read case=' /tmp/dc1-read.log)" = 8
+          test "$(tail -n1 /tmp/dc1-read.log)" = 'DC1_READ_PASS cases=8 SEPARATE_PROCESS'
+          stage=READONLY
+          find "$store" -type f -print0 | sort -z | xargs -0 -r sha256sum > /tmp/dc1-after.sha
+          cmp -s /tmp/dc1-before.sha /tmp/dc1-after.sha
+          grep -E '^DC1_PASS (write|read) case=[A-Za-z0-9-]+$' /tmp/dc1-write.log /tmp/dc1-read.log | sed -E 's#^/tmp/dc1-(write|read)\.log:##'
+          printf 'DC1_FIXTURE_PASS cases=36 CANDIDATE_ONLY NORMAL_SEPARATE_LINUX_PROCESS APPLE_NOT_RUN\n'
+          printf 'DUO_DC1 stage=FIXTURE result=PASS writer_pid=%s reader_pid=%s distinct=YES file_hashes_unchanged=YES\n' "$writer" "$reader"
+          SWIFT
