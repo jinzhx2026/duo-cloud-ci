@@ -1,0 +1,599 @@
+name: Duo isolated DC3 ordered stale intent recovery
+on:
+  push:
+    branches: [codex/duo-dc3-ordered-recovery-independent]
+    paths: [.github/workflows/duo-isolated-dc3-ordered-recovery.yml]
+permissions: {}
+concurrency:
+  group: duo-isolated-dc3-ordered-recovery
+  cancel-in-progress: false
+jobs:
+  dc3:
+    if: >-
+      github.repository == 'jinzhx2026/duo-cloud-ci' && github.event.repository.private == false &&
+      github.ref == 'refs/heads/codex/duo-dc3-ordered-recovery-independent' && github.run_attempt == '1' &&
+      github.event.created == false && github.event.deleted == false && github.event.forced == false &&
+      github.event.before == '0c8ad985889edfef7a5e9fbc36c5da8a1d6c9c2d' && github.event.head_commit.message == 'Run isolated DC3 ordered stale intent recovery'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Compile pinned SQLite and exact stock record; genuine competing process CAS
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          unset GH_TOKEN GITHUB_TOKEN || :
+          t=$(mktemp -d)
+          stage=PIN
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_DC2 stage=%s result=FAIL\n" "$stage"; fi; rm -rf -- "$t"; exit "$rc"' EXIT
+          cd "$t"
+          test "$(uname -m)" = x86_64
+          mkdir fixtures
+          base=https://raw.githubusercontent.com/jinzhx2026/duo-reader/1cede001a6f0767e31b81f4980e47b206ff31c60
+          verify() {
+            local name=$1 size=$2 digest=$3 blob=$4
+            test "$(wc -c < "fixtures/$name")" = "$size"
+            printf '%s  %s\n' "$digest" "fixtures/$name" | sha256sum --check --status
+            test "$(git hash-object "fixtures/$name")" = "$blob"
+          }
+          fetch() {
+            local path=$1 size=$2 digest=$3 blob=$4
+            local name=${path##*/}
+            curl --fail --silent --show-error --proto '=https' --tlsv1.2 --max-time 25 "$base/$path" --output "fixtures/$name"
+            verify "$name" "$size" "$digest" "$blob"
+          }
+          fetch DuoReader/ReadingRecord.swift 12067 40c79d5555da9e434909d1d8bac2b9c154ac77b8a302c0487e07d2e133402061 fd912b6e91bb853492c786a1d42407eb2593cd69
+          fetch DuoReader/ReaderLayout.swift 7874 bbbb19ece7feccdeda32f6e30ef46f73dc7691626114ea06693daf724d857e54 4672ad29ff316274d0978520928bb2db875239a4
+          fetch DuoReader/ReadingWindow.swift 5732 283af67148adc1935d3647b3dd2e8d05cf2cd2c711884a03e42c03f7d421a462 df8464470469fd4fa812c326450d657ce5c6f25c
+          cat > fixtures/DC2Store.swift <<'HELPER'
+          import Foundation
+          import CSQLite
+          
+          // DC2 synthetic diagnostic only. No product store, no deletion/reuse,
+          // migration, crash/power-loss or cross-platform durability promise.
+          struct DC2Root {
+              let root: URL
+              init(_ arg: String) throws {
+                  let u = URL(fileURLWithPath: arg, isDirectory: true)
+                  let parts = u.standardizedFileURL.pathComponents
+                  let suffix = u.lastPathComponent.dropFirst("dc2-store.".count)
+                  var directory: ObjCBool = false
+                  guard ProcessInfo.processInfo.environment["DC2_SYNTHETIC_ROOT"] == arg,
+                        u.path == arg, u.standardizedFileURL.path == arg, u.resolvingSymlinksInPath().path == arg,
+                        parts.count == 3, parts[1] == "tmp", u.lastPathComponent.hasPrefix("dc2-store."),
+                        suffix.utf8.count == 6, suffix.utf8.allSatisfy({
+                           (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0)
+                        }), FileManager.default.fileExists(atPath: arg, isDirectory: &directory), directory.boolValue
+                  else { throw DC2Error.invalidRoot }
+                  root = u
+              }
+              var db: URL { root.appendingPathComponent("records.sqlite3") }
+              func ready(_ role: Role) -> URL { root.appendingPathComponent(role == .position ? "ready-position" : "ready-note") }
+              var start: URL { root.appendingPathComponent("start") }
+          }
+          enum Role: String { case position, note }
+          enum Owner: String { case a = "synthetic.dc2.a", b = "synthetic.dc2.b" }
+          enum DC2Error: Error { case invalidRoot, sqlite(Int32), malformed, wrongOwner, stale, timeout }
+          struct DC2Snapshot { let revision: Int64; let record: ReadingRecord }
+          final class DC2Store {
+              private var handle: OpaquePointer?
+              private let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+              enum Mode: Equatable { case create, worker, reader }
+              init(_ root: DC2Root, mode: Mode) throws {
+                  let flags: Int32 = mode == .create ? SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE :
+                                     mode == .worker ? SQLITE_OPEN_READWRITE : SQLITE_OPEN_READONLY
+                  let rc = sqlite3_open_v2(root.db.path, &handle, flags | SQLITE_OPEN_NOFOLLOW, nil)
+                  guard rc == SQLITE_OK, handle != nil else {
+                      if let handle { sqlite3_close(handle) }
+                      throw DC2Error.sqlite(rc)
+                  }
+                  try ok(sqlite3_busy_timeout(handle, 5000))
+                  if mode == .create {
+                      try exec("CREATE TABLE records(owner TEXT PRIMARY KEY NOT NULL,version INTEGER NOT NULL,revision INTEGER NOT NULL CHECK(revision>0),payload BLOB NOT NULL) WITHOUT ROWID")
+                  }
+              }
+              deinit { if let handle { sqlite3_close(handle) } }
+              static func version() -> (String,String) {
+                  (String(cString: sqlite3_libversion()), String(cString: sqlite3_sourceid()))
+              }
+              private func ok(_ rc: Int32) throws { guard rc == SQLITE_OK else { throw DC2Error.sqlite(rc) } }
+              private func exec(_ sql: String) throws { try ok(sqlite3_exec(handle, sql, nil, nil, nil)) }
+              private func statement<T>(_ sql: String, _ body: (OpaquePointer) throws -> T) throws -> T {
+                  var s: OpaquePointer?
+                  try ok(sqlite3_prepare_v2(handle, sql, -1, &s, nil))
+                  guard let s else { throw DC2Error.malformed }
+                  defer { sqlite3_finalize(s) }
+                  return try body(s)
+              }
+              private func owner(_ owner: Owner, _ s: OpaquePointer, _ index: Int32) throws {
+                  try ok(owner.rawValue.withCString { sqlite3_bind_text(s, index, $0, -1, transient) })
+              }
+              private func payload(_ bytes: Data, _ s: OpaquePointer, _ index: Int32) throws {
+                  guard !bytes.isEmpty, bytes.count <= 1_048_576 else { throw DC2Error.malformed }
+                  try ok(bytes.withUnsafeBytes { (p: UnsafeRawBufferPointer) in
+                      sqlite3_bind_blob(s, index, p.baseAddress, Int32(p.count), transient)
+                  })
+              }
+              private func validate(_ r: ReadingRecord, owner: Owner) throws {
+                  for p in r.passageBookmarks where !p.edition.utf8.elementsEqual(owner.rawValue.utf8) { throw DC2Error.wrongOwner }
+                  if let raw = r.flowPosition {
+                      guard let mark = try? JSONDecoder().decode(PassageLocation.self, from: raw) else { throw DC2Error.malformed }
+                      guard mark.edition.utf8.elementsEqual(owner.rawValue.utf8) else { throw DC2Error.wrongOwner }
+                  }
+              }
+              func insert(_ r: ReadingRecord, owner o: Owner) throws {
+                  try validate(r, owner: o)
+                  let raw = try JSONEncoder().encode(r)
+                  try statement("INSERT INTO records(owner,version,revision,payload) VALUES(?1,1,1,?2)") { s in
+                      try owner(o,s,1); try payload(raw,s,2)
+                      let rc = sqlite3_step(s); guard rc == SQLITE_DONE else { throw DC2Error.sqlite(rc) }
+                  }
+              }
+              func snapshot(_ o: Owner) throws -> DC2Snapshot {
+                  try statement("SELECT version,revision,payload FROM records WHERE owner=?1") { s in
+                      try owner(o,s,1)
+                      let rc = sqlite3_step(s)
+                      guard rc == SQLITE_ROW else { throw DC2Error.sqlite(rc) }
+                      guard sqlite3_column_int64(s,0) == 1, sqlite3_column_type(s,0) == SQLITE_INTEGER,
+                            sqlite3_column_type(s,1) == SQLITE_INTEGER, sqlite3_column_type(s,2) == SQLITE_BLOB else { throw DC2Error.malformed }
+                      let rev = sqlite3_column_int64(s,1), n = Int(sqlite3_column_bytes(s,2))
+                      guard rev > 0, n > 0, n <= 1_048_576, let p = sqlite3_column_blob(s,2) else { throw DC2Error.malformed }
+                      let raw = Data(bytes:p,count:n)
+                      guard let r = try? JSONDecoder().decode(ReadingRecord.self,from:raw) else { throw DC2Error.malformed }
+                      try validate(r,owner:o)
+                      guard sqlite3_step(s) == SQLITE_DONE else { throw DC2Error.malformed }
+                      return DC2Snapshot(revision:rev,record:r)
+                  }
+              }
+              // CAS is a real SQL UPDATE conditional on revision, inside a real
+              // transaction. SQLITE_BUSY is an error, never recast as stale.
+              func compareAndSet(_ r: ReadingRecord, owner o: Owner, expected: Int64) throws {
+                  try validate(r,owner:o)
+                  guard expected > 0, expected < Int64.max else { throw DC2Error.malformed }
+                  let raw = try JSONEncoder().encode(r)
+                  try exec("BEGIN IMMEDIATE")
+                  do {
+                      try statement("UPDATE records SET revision=revision+1,payload=?1 WHERE owner=?2 AND revision=?3 AND version=1") { s in
+                          try payload(raw,s,1); try owner(o,s,2)
+                          try ok(sqlite3_bind_int64(s,3,expected))
+                          let rc = sqlite3_step(s); guard rc == SQLITE_DONE else { throw DC2Error.sqlite(rc) }
+                      }
+                      let n = sqlite3_changes(handle)
+                      guard n == 1 else {
+                          if n == 0 { throw DC2Error.stale }
+                          throw DC2Error.malformed
+                      }
+                      try exec("COMMIT")
+                  } catch {
+                      // A failed rollback is itself red, not a fake stale success.
+                      try exec("ROLLBACK")
+                      throw error
+                  }
+              }
+          }
+          HELPER
+          verify DC2Store.swift 6906 2a864591a410b5576912bfba9c0176d59b7cd161ef5972b198d151cfdde1166a 96c6554cd0161d733b6de4ef5bdd53d5756f2550
+          cat > fixtures/main.swift <<'FIXTURE'
+          import Foundation
+          import CSQLite
+          let arg = CommandLine.arguments
+          guard (arg.count == 3 || arg.count == 5), ["init","position","note","recover","read"].contains(arg[1]),
+                (["recover","read"].contains(arg[1]) ? arg.count == 5 : arg.count == 3) else { exit(1) }
+          let mode = arg[1]
+          func check(_ ok: Bool, _ phase: String) {
+              guard ok else { print("DC3_FAIL phase=\(phase)"); exit(1) }
+          }
+          func first(_ o: Owner) -> ReadingRecord {
+              let text = ContinuousText(["甲页。","乙页灯塔。","丙页回信。"])
+              var record = ReadingRecord(page: 1)
+              record.continuous = true
+              record.flowPoints = 22
+              check(text.resume(at: text.starts[1], edition: o.rawValue, into:&record), "initial-anchor")
+              record.addPassage(text.mark(at:text.starts[0],edition:o.rawValue)!)
+              record.visit(ReadingWindow(count:3,spread:false,anchor:1))
+              record.toggleBookmark()
+              record.annotate(1, ReadingAnnotation(text:"original-note",important:false,quote:"灯塔",subject:"灯塔"))
+              return record
+          }
+          func desired(_ role: Role, _ from: ReadingRecord) -> ReadingRecord {
+              var record = from
+              switch role {
+              case .position:
+                  let text = ContinuousText(["甲页。","乙页灯塔。","丙页回信。"])
+                  check(text.resume(at:text.starts[2],edition:Owner.a.rawValue,into:&record),"actual-stock-position")
+                  record.flowPoints = 24
+              case .note:
+                  record.annotate(1, ReadingAnnotation(text:"new-note",important:true,quote:"灯塔",subject:"灯塔"))
+              }
+              return record
+          }
+          func initialURL(_ root: DC2Root, _ o: Owner) -> URL {
+              root.root.appendingPathComponent(o == .a ? "initial-a.blob" : "initial-b.blob")
+          }
+          func plannedURL(_ root: DC2Root, _ r: Role) -> URL {
+              root.root.appendingPathComponent(r == .position ? "planned-position.blob" : "planned-note.blob")
+          }
+          func committedURL(_ root: DC2Root, _ r: Role) -> URL {
+              root.root.appendingPathComponent(r == .position ? "committed-position.blob" : "committed-note.blob")
+          }
+          func decode(_ raw: Data) throws -> ReadingRecord { try JSONDecoder().decode(ReadingRecord.self,from:raw) }
+          func mark(_ r: ReadingRecord) throws -> PassageLocation {
+              guard let raw = r.flowPosition else { throw DC2Error.malformed }
+              return try JSONDecoder().decode(PassageLocation.self,from:raw)
+          }
+          func semantic(_ actual: ReadingRecord, _ expected: ReadingRecord, phase: String) throws {
+              check(try mark(actual) == mark(expected),phase+"-decoded-anchor")
+              var a=actual,b=expected; a.flowPosition=nil; b.flowPosition=nil
+              check(a == b,phase+"-all-other-fields")
+          }
+          func exact(_ actual: ReadingRecord, _ expected: ReadingRecord, phase: String) throws {
+              check(actual.flowPosition == expected.flowPosition,phase+"-nested-exact-bytes")
+              try semantic(actual,expected,phase:phase)
+              check(actual == expected,phase+"-exact-record")
+          }
+          // Independent *read-only* query, no change to the original DC2Store or DB schema.
+          func actualBlob(_ root: DC2Root, _ o: Owner, revision: Int64) throws -> Data {
+              var db: OpaquePointer?, stmt: OpaquePointer?
+              check(sqlite3_open_v2(root.db.path,&db,SQLITE_OPEN_READONLY | SQLITE_OPEN_NOFOLLOW,nil) == SQLITE_OK,"blob-open")
+              defer { sqlite3_close(db) }
+              check(sqlite3_prepare_v2(db,"SELECT version,revision,payload FROM records WHERE owner=?1",-1,&stmt,nil) == SQLITE_OK,"blob-prepare")
+              defer { sqlite3_finalize(stmt) }
+              let transient = unsafeBitCast(-1,to:sqlite3_destructor_type.self)
+              check(o.rawValue.withCString { sqlite3_bind_text(stmt,1,$0,-1,transient) } == SQLITE_OK,"blob-bind")
+              check(sqlite3_step(stmt) == SQLITE_ROW,"blob-row")
+              check(sqlite3_column_int64(stmt,0) == 1 && sqlite3_column_int64(stmt,1) == revision,"blob-revision")
+              let n=Int(sqlite3_column_bytes(stmt,2))
+              guard sqlite3_column_type(stmt,2)==SQLITE_BLOB,n>0,n<=1_048_576,let p=sqlite3_column_blob(stmt,2)
+              else { throw DC2Error.malformed }
+              let bytes=Data(bytes:p,count:n)
+              check(sqlite3_step(stmt)==SQLITE_DONE,"blob-unique")
+              return bytes
+          }
+          func digest(_ file: URL) throws -> String {
+              // Only fixed receipt paths below, inside the validated synthetic root.
+              // No shell, no raw payload emitted. Official image has coreutils.
+              let process=Process(), pipe=Pipe()
+              process.executableURL=URL(fileURLWithPath:"/usr/bin/sha256sum")
+              process.arguments=[file.path]
+              process.standardOutput=pipe
+              try process.run()
+              let raw=pipe.fileHandleForReading.readDataToEndOfFile()
+              process.waitUntilExit()
+              guard process.terminationStatus==0,raw.count<512,let line=String(data:raw,encoding:.utf8),
+                    let hash=line.split(separator:" ").first,hash.utf8.count==64,
+                    hash.utf8.allSatisfy({(48...57).contains($0)||(97...102).contains($0)})
+              else { throw DC2Error.malformed }
+              return String(hash)
+          }
+          // Fixture-only explicit retained intent, not a production recovery API.
+          struct Intent: Codable {
+              let owner: String
+              let sourceRevision: String
+              let action: String
+              let baseRevision: Int64
+              let record: ReadingRecord
+          }
+          enum IntentError: Error { case invalidOwner, invalidSource, invalidBase, invalidAction }
+          func intentURL(_ root: DC2Root, _ r: Role) -> URL { plannedURL(root,r) }
+          func readIntent(_ root: DC2Root, _ r: Role) throws -> Intent {
+              try JSONDecoder().decode(Intent.self,from:Data(contentsOf:intentURL(root,r)))
+          }
+          func releaseURL(_ root: DC2Root,_ r: Role) -> URL {
+              root.root.appendingPathComponent(r == .position ? "release-position" : "release-note")
+          }
+          func recoveredURL(_ root: DC2Root) -> URL { root.root.appendingPathComponent("recovered.blob") }
+          func otherRole(_ role: Role) -> Role { role == .position ? .note : .position }
+          func applyIntent(_ intent: Intent, to current: ReadingRecord, role: Role) throws -> ReadingRecord {
+              guard intent.owner.utf8.elementsEqual(Owner.a.rawValue.utf8) else { throw IntentError.invalidOwner }
+              guard intent.baseRevision==1 else { throw IntentError.invalidBase }
+              guard intent.action==role.rawValue else { throw IntentError.invalidAction }
+              let pages=["甲页。","乙页灯塔。","丙页回信。"]
+              let text=ContinuousText(pages)
+              guard intent.sourceRevision=="1" else { throw IntentError.invalidSource }
+              let currentMark = try mark(current)
+              guard currentMark.edition==Owner.a.rawValue && currentMark.revision=="1" &&
+                    currentMark.chapter=="continuous" && current.page>=0 && current.page<pages.count &&
+                    text.locate(currentMark,edition:Owner.a.rawValue)==text.starts[current.page] else { throw IntentError.invalidSource }
+              var next=current
+              switch role {
+              case .position:
+                  let p=intent.record, loc=try mark(p)
+                  guard p.page==2,p.flowPoints==24,p.continuous==true,
+                        loc.edition==Owner.a.rawValue,loc.revision=="1",loc.chapter=="continuous",
+                        text.locate(loc,edition:Owner.a.rawValue)==text.starts[2],
+                        loc.offset==text.starts[2] else { throw IntentError.invalidSource }
+                  next.page=p.page
+                  next.flowPoints=p.flowPoints
+                  next.continuous=p.continuous
+                  next.flowPosition=p.flowPosition // exact captured intended nested bytes
+              case .note:
+                  guard let note=intent.record.notes[1],note.text=="new-note",note.important,
+                        note.quote=="灯塔",note.subject=="灯塔",
+                        pages[1].contains(note.quote) else { throw IntentError.invalidSource }
+                  next.annotate(1,note) // actual stock annotation mutation only
+              }
+              return next
+          }
+          let pid=ProcessInfo.processInfo.processIdentifier
+          do {
+              let root = try DC2Root(arg[2])
+              let v = DC2Store.version()
+              check(v.0 == "3.50.4" && v.1 == "2025-07-30 19:33:53 4d8adfb30e03f9cf27f800a2c1ba3c48fb4ca1b08b0f5ed59a4d5ecbf45e20a3", "exact-sqlite-version")
+              if mode == "init" {
+                  let store = try DC2Store(root,mode:.create)
+                  // Capture the exact two records once; no reconstructed byte oracle.
+                  let ea=first(.a), eb=first(.b)
+                  try store.insert(ea,owner:.a); try store.insert(eb,owner:.b)
+                  let a=try store.snapshot(.a), b=try store.snapshot(.b)
+                  check(a.revision==1,"init-a-revision");check(b.revision==1,"init-b-revision")
+                  try exact(a.record,ea,phase:"init-a")
+                  try exact(b.record,eb,phase:"init-b")
+                  let rawA=try actualBlob(root,.a,revision:1), rawB=try actualBlob(root,.b,revision:1)
+                  try exact(decode(rawA),ea,phase:"init-a-actual-blob")
+                  try exact(decode(rawB),eb,phase:"init-b-actual-blob")
+                  try rawA.write(to:initialURL(root,.a),options:.atomic)
+                  try rawB.write(to:initialURL(root,.b),options:.atomic)
+                  print("DC3_INIT_PASS pid=\(pid) sqlite=3.50.4 owners=2 revision=1 exact_capture=YES")
+              } else if let role=Role(rawValue:mode) {
+                  let store=try DC2Store(root,mode:.worker)
+                  let prior=try store.snapshot(.a)
+                  check(prior.revision==1,"shared-prior-revision")
+                  let initial=try Data(contentsOf:initialURL(root,.a))
+                  check(try actualBlob(root,.a,revision:1)==initial,"shared-prior-blob")
+                  try exact(prior.record,decode(initial),phase:"shared-prior-record")
+                  // Freeze the exact logical desired record (including nested bytes)
+                  // before SQL; this is NOT a prediction of the store's outer JSON BLOB.
+                  let planned=desired(role,prior.record)
+                  let retained=Intent(owner:Owner.a.rawValue,sourceRevision:"1",action:role.rawValue,baseRevision:prior.revision,record:planned)
+                  // Validate before retain, and later validate again against fresh current state.
+                  try exact(applyIntent(retained,to:prior.record,role:role),planned,phase:"captured-intent")
+                  try JSONEncoder().encode(retained).write(to:intentURL(root,role),options:.atomic)
+                  try Data("\(pid):\(prior.revision)".utf8).write(to:root.ready(role),options:.atomic)
+                  let deadline=ProcessInfo.processInfo.systemUptime+10
+                  while !FileManager.default.fileExists(atPath:releaseURL(root,role).path) {
+                      guard ProcessInfo.processInfo.systemUptime<deadline else { throw DC2Error.timeout }
+                      Thread.sleep(forTimeInterval:0.01)
+                  }
+                  do {
+                      try store.compareAndSet(planned,owner:.a,expected:prior.revision)
+                      let after=try store.snapshot(.a)
+                      check(after.revision==2,"winner-revision")
+                      try exact(after.record,planned,phase:"winner-captured")
+                      let committed=try actualBlob(root,.a,revision:2)
+                      try exact(decode(committed),planned,phase:"winner-actual-committed-blob")
+                      let receipt=committedURL(root,role)
+                      try committed.write(to:receipt,options:.atomic)
+                      print("DC3_WORKER role=\(role.rawValue) pid=\(pid) expected=1 result=COMMITTED committed_sha256=\(try digest(receipt))")
+                  } catch DC2Error.stale {
+                      let winner=otherRole(role)
+                      let committed=try Data(contentsOf:committedURL(root,winner))
+                      check(try actualBlob(root,.a,revision:2)==committed,"stale-writer-no-overwrite")
+                      print("DC3_WORKER role=\(role.rawValue) pid=\(pid) expected=1 result=STALE")
+                  }
+              } else if mode=="recover" {
+                  guard let winner=Role(rawValue:arg[3]) else { exit(1) }
+                  let loser=otherRole(winner), store=try DC2Store(root,mode:.worker)
+                  let latest=try store.snapshot(.a)
+                  check(latest.revision==2,"recover-fresh-revision")
+                  let receipt=committedURL(root,winner)
+                  check(try digest(receipt)==arg[4],"recover-winner-digest")
+                  let winnerRaw=try Data(contentsOf:receipt)
+                  check(try actualBlob(root,.a,revision:2)==winnerRaw,"recover-winner-blob")
+                  try exact(latest.record,decode(winnerRaw),phase:"recover-winner-captured")
+                  let frozen=try readIntent(root,loser)
+                  let recovered=try applyIntent(frozen,to:latest.record,role:loser)
+                  // Real store negatives: wrong owner and old revision cannot overwrite.
+                  do { try store.compareAndSet(first(.b),owner:.a,expected:2); check(false,"wrong-owner-accepted") }
+                  catch DC2Error.wrongOwner {}
+                  check(try actualBlob(root,.a,revision:2)==winnerRaw,"wrong-owner-no-write")
+                  do { try store.compareAndSet(recovered,owner:.a,expected:1); check(false,"stale-revision-accepted") }
+                  catch DC2Error.stale {}
+                  check(try actualBlob(root,.a,revision:2)==winnerRaw,"stale-revision-no-write")
+                  // Intent gate, not a new guarantee of unchanged DC2Store.
+                  let invalidOwner=Intent(owner:Owner.b.rawValue,sourceRevision:"1",action:loser.rawValue,baseRevision:1,record:frozen.record)
+                  do { _=try applyIntent(invalidOwner,to:latest.record,role:loser); check(false,"invalid-intent-owner-accepted") }
+                  catch IntentError.invalidOwner {}
+                  let invalidSource=Intent(owner:Owner.a.rawValue,sourceRevision:"expired",action:loser.rawValue,baseRevision:1,record:frozen.record)
+                  do { _=try applyIntent(invalidSource,to:latest.record,role:loser); check(false,"invalid-intent-source-accepted") }
+                  catch IntentError.invalidSource {}
+                  var wrong=frozen.record
+                  if loser == .position {
+                      let unrelated=ContinuousText(["甲页。","乙页灯塔。","丙页不同。"])
+                      wrong.flowPosition=try JSONEncoder().encode(unrelated.mark(at:unrelated.starts[2],edition:Owner.a.rawValue)!)
+                  } else {
+                      wrong.annotate(1,ReadingAnnotation(text:"new-note",important:true,quote:"不存在",subject:"灯塔"))
+                  }
+                  let wrongContent=Intent(owner:Owner.a.rawValue,sourceRevision:"1",action:loser.rawValue,baseRevision:1,record:wrong)
+                  do { _=try applyIntent(wrongContent,to:latest.record,role:loser); check(false,"invalid-source-content-accepted") }
+                  catch IntentError.invalidSource {}
+                  check(try actualBlob(root,.a,revision:2)==winnerRaw,"negative-intents-no-write")
+                  // Explicit new process, validated old user's intended field applied to
+                  // actually reread latest record; exactly one fresh revision CAS.
+                  try store.compareAndSet(recovered,owner:.a,expected:latest.revision)
+                  let after=try store.snapshot(.a)
+                  check(after.revision==3,"recovered-revision")
+                  try exact(after.record,recovered,phase:"recovery-exact-captured")
+                  let raw=try actualBlob(root,.a,revision:3)
+                  try exact(decode(raw),recovered,phase:"recovery-actual-committed-blob")
+                  let receipt3=recoveredURL(root)
+                  try raw.write(to:receipt3,options:.atomic)
+                  print("DC3_RECOVER_PASS pid=\(pid) winner=\(winner.rawValue) applied=\(loser.rawValue) revision=3 wrong_owner_stale_source_rejected=YES committed_sha256=\(try digest(receipt3))")
+              } else {
+                  guard let winner=Role(rawValue:arg[3]) else { exit(1) }
+                  let store=try DC2Store(root,mode:.reader)
+                  let a=try store.snapshot(.a), b=try store.snapshot(.b)
+                  check(a.revision==3,"fresh-a-revision");check(b.revision==1,"fresh-b-revision")
+                  let initialA=try decode(Data(contentsOf:initialURL(root,.a)))
+                  let position=try readIntent(root,.position), note=try readIntent(root,.note)
+                  // Intent-based independently formed final state, no fresh anchor encoding.
+                  let expected=try applyIntent(note,to:applyIntent(position,to:initialA,role:.position),role:.note)
+                  let reverse=try applyIntent(position,to:applyIntent(note,to:initialA,role:.note),role:.position)
+                  try exact(expected,reverse,phase:"independent-intent-order")
+                  try exact(a.record,expected,phase:"fresh-both-intents")
+                  let initialB=try Data(contentsOf:initialURL(root,.b))
+                  try exact(b.record,decode(initialB),phase:"fresh-other-owner")
+                  check(try actualBlob(root,.b,revision:1)==initialB,"fresh-other-owner-blob-exact")
+                  let receipt=recoveredURL(root)
+                  check(try digest(receipt)==arg[4],"fresh-recovered-digest")
+                  let raw=try actualBlob(root,.a,revision:3)
+                  check(try raw==Data(contentsOf:receipt),"fresh-recovered-actual-blob-exact")
+                  try exact(decode(raw),expected,phase:"fresh-recovered-blob-decoded")
+                  let text=ContinuousText(["甲页。","乙页灯塔。","丙页回信。"])
+                  let loc=try mark(a.record)
+                  check(a.record.page==2 && a.record.flowPoints==24 && loc.edition==Owner.a.rawValue &&
+                        text.locate(loc,edition:Owner.a.rawValue)==text.starts[2],"actual-owner-page-anchor")
+                  check(a.record.notes[1]?.text=="new-note" && a.record.notes[1]?.important==true &&
+                        a.record.bookmarks==[1] && a.record.seen==[1] && a.record.passageBookmarks==initialA.passageBookmarks,
+                        "notes-pins-visits-independent")
+                  print("DC3_READ_PASS pid=\(pid) winner=\(winner.rawValue) revision=3 both_intents=YES other_owner_unchanged=YES committed_sha256=\(arg[4])")
+              }
+          } catch let DC2Error.sqlite(rc) {
+              print("DC3_FAIL mode=\(mode) sqlite_rc=\(rc)"); exit(1)
+          } catch {
+              print("DC3_FAIL mode=\(mode) diagnostic_error"); exit(1)
+          }
+          FIXTURE
+          verify main.swift 16870 5bafb1bb1b103e7f5b2e90e4c42a33bc43bf32cf87426ea2466ced211055fe38 ca1a240b7b3f9520f7e784577fdd1f4d80f8aaa6
+          stage=SQLITE_SOURCE
+          curl --fail --silent --show-error --proto '=https' --tlsv1.2 --max-time 40 https://www.sqlite.org/2025/sqlite-amalgamation-3500400.zip --output sqlite.zip
+          python3 - <<'SQLITE_PIN'
+          from pathlib import Path
+          import hashlib, zipfile
+          b=Path('sqlite.zip').read_bytes()
+          assert len(b)==2845716
+          assert hashlib.sha256(b).hexdigest()=='1d3049dd0f830a025a53105fc79fd2ab9431aea99e137809d064d8ee8356b032'
+          assert hashlib.sha3_256(b).hexdigest()=='f131b68e6ba5fb891cc13ebb5ff9555054c77294cb92d8d1268bad5dba4fa2a1'
+          pins={
+              'sqlite3.c':(9282866,'e3f5d6901e7492af4a1fc8c4d745cae84c264942524c3fbfc02b82a5ca8818c8','9145255e83da6529e70121ee4d7a4c88fe83ca4511da0c9ed13d10842df36782'),
+              'sqlite3.h':(661968,'abd1514e0351f79393d1be882830afdb40a8099e8257f311f0bfdf8486f11bea','55dca1d1b53b0e1e3cdb8552157d404e67cae105cf615b67addda48bb9941269'),
+          }
+          with zipfile.ZipFile('sqlite.zip') as z:
+              names=z.namelist()
+              assert len(names)==len(set(names))==5
+              for name,(size,digest,digest3) in pins.items():
+                  m=z.getinfo('sqlite-amalgamation-3500400/'+name)
+                  assert m.file_size==size
+                  raw=z.read(m)
+                  assert len(raw)==size and hashlib.sha256(raw).hexdigest()==digest and hashlib.sha3_256(raw).hexdigest()==digest3
+                  Path('fixtures',name).write_bytes(raw)
+          SQLITE_PIN
+          test "$(find fixtures -type f | wc -l)" = 7
+          printf 'DUO_DC2 stage=STOCK_PIN result=PASS stock_exact=YES candidate_only=YES sqlite_source_pin=YES\n'
+          stage=IMAGE
+          image=docker.io/library/swift@sha256:dea1cda968f50709f8a40d68efc84248c2402a12ec03bf2b0ca76cbafc939a39
+          timeout 160s docker pull -q "$image" >image.log 2>&1
+          stage=ISOLATED
+          timeout 260s docker run --rm -i --pull=never --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges --user "$(id -u):$(id -g)" \
+            --tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777,size=512m \
+            --mount "type=bind,src=$PWD/fixtures,dst=/fixtures,readonly" --workdir /fixtures \
+            -e HOME=/tmp -e XDG_CONFIG_HOME=/tmp -e CLANG_MODULE_CACHE_PATH=/tmp/module-cache "$image" /bin/bash -se <<'SWIFT'
+          set -euo pipefail
+          stage=VERSION
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_DC2 stage=%s result=FAIL\n" "$stage"; fi; exit "$rc"' EXIT
+          test "$(uname -m)" = x86_64
+          swiftc --version > /tmp/toolchain
+          grep -Eq 'Swift version 6\.4\.3([[:space:]]|$)' /tmp/toolchain
+          grep -Eq '^Target: x86_64-.*linux' /tmp/toolchain
+          printf 'DUO_DC2 stage=VERSION swift=6.4.3 platform=linux-x86_64 result=PASS\n'
+          stage=SQLITE_COMPILE
+          timeout 90s clang -O0 -DSQLITE_OMIT_LOAD_EXTENSION=1 -DSQLITE_THREADSAFE=1 -c sqlite3.c -o /tmp/sqlite3.o >/tmp/sqlite-compile.log 2>&1
+          mkdir /tmp/CSQLite
+          printf 'module CSQLite [system] { header "/fixtures/sqlite3.h" export * }\n' > /tmp/CSQLite/module.modulemap
+          printf 'DUO_DC2 stage=SQLITE_COMPILE result=PASS\n'
+          stage=SWIFT_COMPILE
+          rc=0
+          timeout 110s swiftc -swift-version 5 -module-cache-path /tmp/module-cache -I /tmp/CSQLite ReadingRecord.swift ReaderLayout.swift ReadingWindow.swift DC2Store.swift main.swift /tmp/sqlite3.o -Xlinker -lpthread -Xlinker -ldl -Xlinker -lm -o /tmp/dc2-fixture >/tmp/compile.log 2>&1 || rc=$?
+          if [ "$rc" -ne 0 ]; then
+            grep -Eo '(ReadingRecord|ReaderLayout|ReadingWindow|DC2Store|main)\.swift:[0-9]+:[0-9]+: (error|warning)' /tmp/compile.log | sort -u | head -12 || :
+            printf 'DUO_DC2 compile_exit=%s\n' "$rc"; exit "$rc"
+          fi
+          printf 'DUO_DC2 stage=SWIFT_COMPILE result=PASS\n'
+          run_order() {
+            local order="$1" other="$2" store initializer position note winner_pid loser_pid rc loser_rc winner_line loser_line digest recovery reader digest3
+            stage="INITIALIZE_$order"
+            store=$(mktemp -d /tmp/dc2-store.XXXXXX)
+            if [ -n "$previousRoot" ]; then test "$store" != "$previousRoot"; fi
+            previousRoot="$store"
+            export DC2_SYNTHETIC_ROOT="$store"
+            test "$(find "$store" -type f | wc -l)" = 0
+            /tmp/dc2-fixture init "$store" > /tmp/dc3-init.log 2>&1 &
+            initializer=$!
+            rc=0; wait "$initializer" || rc=$?
+            if [ "$rc" -ne 0 ]; then grep -E '^DC3_FAIL' /tmp/dc3-init.log || :; exit "$rc"; fi
+            test "$(cat /tmp/dc3-init.log)" = "DC3_INIT_PASS pid=$initializer sqlite=3.50.4 owners=2 revision=1 exact_capture=YES"
+            test "$(find "$store" -type f | wc -l)" = 3
+            cat /tmp/dc3-init.log
+            stage="BARRIER_$order"
+            /tmp/dc2-fixture position "$store" > /tmp/dc3-position.log 2>&1 &
+            position=$!
+            /tmp/dc2-fixture note "$store" > /tmp/dc3-note.log 2>&1 &
+            note=$!
+            test "$position" != "$note" && test "$position" != "$initializer" && test "$note" != "$initializer"
+            for i in $(seq 1 300); do
+              if [ -f "$store/ready-position" ] && [ -f "$store/ready-note" ]; then break; fi
+              kill -0 "$position" && kill -0 "$note" || exit 1
+              sleep 0.02
+            done
+            test "$(cat "$store/ready-position")" = "$position:1"
+            test "$(cat "$store/ready-note")" = "$note:1"
+            kill -0 "$position" && kill -0 "$note"
+            test ! -e "$store/release-position" && test ! -e "$store/release-note"
+            test -f "$store/planned-position.blob" && test -f "$store/planned-note.blob"
+            printf 'DUO_DC3 stage=BARRIER order=%s result=PASS prior_revision=1 position_pid=%s note_pid=%s both_live=YES captured_intents=YES\n' "$order" "$position" "$note"
+            # Deterministic ordered stale scheduling: both are live with prior
+            # revision1, only first is released. Old second stays alive.
+            if [ "$order" = note ]; then winner_pid=$note; loser_pid=$position; else winner_pid=$position; loser_pid=$note; fi
+            stage="WINNER_$order"
+            touch "$store/release-$order"
+            rc=0; wait "$winner_pid" || rc=$?
+            if [ "$rc" -ne 0 ]; then grep -E '^DC3_FAIL' "/tmp/dc3-$order.log" || :; exit "$rc"; fi
+            winner_line=$(cat "/tmp/dc3-$order.log")
+            printf '%s\n' "$winner_line" | grep -Eq "^DC3_WORKER role=$order pid=$winner_pid expected=1 result=COMMITTED committed_sha256=[a-f0-9]{64}$"
+            digest=$(printf '%s\n' "$winner_line" | cut -d= -f6)
+            test "$(sha256sum "$store/committed-$order.blob" | cut -d' ' -f1)" = "$digest"
+            kill -0 "$loser_pid"
+            test ! -e "$store/release-$other"
+            printf '%s\n' "$winner_line"
+            printf 'DUO_DC3 stage=FIRST_COMMIT order=%s old_writer_still_live=YES old_release_absent=YES\n' "$order"
+            stage="STALE_$order"
+            touch "$store/release-$other"
+            loser_rc=0; wait "$loser_pid" || loser_rc=$?
+            if [ "$loser_rc" -ne 0 ]; then grep -E '^DC3_FAIL' "/tmp/dc3-$other.log" || :; exit "$loser_rc"; fi
+            loser_line=$(cat "/tmp/dc3-$other.log")
+            test "$loser_line" = "DC3_WORKER role=$other pid=$loser_pid expected=1 result=STALE"
+            printf '%s\n' "$loser_line"
+            test ! -e "$store/committed-$other.blob"
+            test "$(find "$store" -type f | wc -l)" = 10
+            # Explicit caller invokes recovery once; no automatic retry loop.
+            stage="RECOVER_$order"
+            /tmp/dc2-fixture recover "$store" "$order" "$digest" >/tmp/dc3-recover.log 2>&1 &
+            recovery=$!
+            rc=0; wait "$recovery" || rc=$?
+            if [ "$rc" -ne 0 ]; then grep -E '^DC3_FAIL' /tmp/dc3-recover.log || :; exit "$rc"; fi
+            test "$recovery" != "$note" && test "$recovery" != "$position" && test "$recovery" != "$initializer"
+            grep -Eq "^DC3_RECOVER_PASS pid=$recovery winner=$order applied=$other revision=3 wrong_owner_stale_source_rejected=YES committed_sha256=[a-f0-9]{64}$" /tmp/dc3-recover.log
+            test "$(wc -l </tmp/dc3-recover.log)" = 1
+            digest3=$(cut -d= -f7 /tmp/dc3-recover.log)
+            printf '%s\n' "$digest3" | grep -Eq '^[a-f0-9]{64}$'
+            test "$(sha256sum "$store/recovered.blob" | cut -d' ' -f1)" = "$digest3"
+            cat /tmp/dc3-recover.log
+            test "$(find "$store" -type f | wc -l)" = 11
+            find "$store" -type f -print0 | sort -z | xargs -0 -r sha256sum > /tmp/dc3-before.sha
+            stage="READ_$order"
+            /tmp/dc2-fixture read "$store" "$order" "$digest3" >/tmp/dc3-read.log 2>&1 &
+            reader=$!
+            rc=0; wait "$reader" || rc=$?
+            if [ "$rc" -ne 0 ]; then grep -E '^DC3_FAIL' /tmp/dc3-read.log || :; exit "$rc"; fi
+            test "$reader" != "$initializer" && test "$reader" != "$position" && test "$reader" != "$note" && test "$reader" != "$recovery"
+            test "$(cat /tmp/dc3-read.log)" = "DC3_READ_PASS pid=$reader winner=$order revision=3 both_intents=YES other_owner_unchanged=YES committed_sha256=$digest3"
+            find "$store" -type f -print0 | sort -z | xargs -0 -r sha256sum > /tmp/dc3-after.sha
+            cmp -s /tmp/dc3-before.sha /tmp/dc3-after.sha
+            cat /tmp/dc3-read.log
+            printf 'DUO_DC3_ORDER_PASS winner=%s stale=%s recovery=EXPLICIT_FRESH_CAS both_intents=YES actual_blob=YES separate_processes=YES\n' "$order" "$other"
+          }
+          previousRoot=
+          run_order note position
+          run_order position note
+          printf 'DC3_FIXTURE_PASS both_ordered_stale_directions=YES explicit_fresh_recovery=YES revision3=YES exact_actual_blob=YES APPLE_NOT_RUN\n'
+          SWIFT
