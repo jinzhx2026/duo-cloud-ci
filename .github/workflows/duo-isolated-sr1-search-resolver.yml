@@ -1,0 +1,384 @@
+name: Duo isolated SR1 search resolver candidate
+'on':
+  push:
+    branches:
+      - codex/duo-sr1-search-resolver-independent
+    paths:
+      - .github/workflows/duo-isolated-sr1-search-resolver.yml
+permissions: {}
+jobs:
+  sr1:
+    if: >
+      github.repository == 'jinzhx2026/duo-cloud-ci' && github.event.repository.private == false &&
+      github.ref == 'refs/heads/codex/duo-sr1-search-resolver-independent' && github.run_attempt == '1' &&
+      github.event.created == false && github.event.deleted == false && github.event.forced == false &&
+      github.event.before == '0c8ad985889edfef7a5e9fbc36c5da8a1d6c9c2d' &&
+      github.event.head_commit.message == 'Run isolated SR1 search resolver candidate on stock directory'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Pin exact public stock slices plus isolated resolver candidate and execute synthetic fixtures
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          unset GH_TOKEN GITHUB_TOKEN || :
+          stage=ENV_HOST
+          work=$(mktemp -d)
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_SR1 stage=%s result=FAIL\n" "$stage"; fi; rm -rf -- "$work"; exit "$rc"' EXIT
+          cd "$work"
+          for tool in curl git sha256sum timeout docker uname python3; do command -v "$tool" >/dev/null; done
+          test "$(uname -m)" = x86_64
+          stage=PIN
+          mkdir source inputs
+          root=https://raw.githubusercontent.com/jinzhx2026/duo-reader/1cede001a6f0767e31b81f4980e47b206ff31c60/DuoReader
+          for name in CollectionStore DuoReaderApp SourcePolicy LibraryCatalog LibraryTexts LibraryView; do
+            curl --proto '=https' --tlsv1.2 --fail --silent --show-error --connect-timeout 10 --max-time 25 "$root/$name.swift" -o "source/$name.swift"
+          done
+          cd source
+          sha256sum -c <<'PINS'
+          3368b3723bf4f36ef0dcd02fd61a8a432a416d15af45a6b253ed202bdbd1586d  CollectionStore.swift
+          d3dfaba6264999198f5367e4c1536715ee3d5ce73e8dae2d9a47db9fbd9b06f9  DuoReaderApp.swift
+          35461b1e43edec67c4a142beb3b5ca9dd3b040f58ba6e32ea8ca7cc9094dcd3f  SourcePolicy.swift
+          1dec9eb355a2adca7c7d89db3f6f36720c55a3d5f0b7e410eaac757ce513dec9  LibraryCatalog.swift
+          051c91a158f081d937e6cc469901e6a2d9dc8fd9f53d8cadcbcf7e64bb4385d8  LibraryTexts.swift
+          34660558828a15d1ac624154c89623c2b22d80649541cff7505e2ba96bcf20a1  LibraryView.swift
+          PINS
+          test "$(git hash-object CollectionStore.swift)" = 523db497f38d35e92b6376ee8553f51204928efb
+          test "$(git hash-object DuoReaderApp.swift)" = 016e75ab3f5888f3d121016eb8859f39d3468cd2
+          test "$(git hash-object SourcePolicy.swift)" = 749521d1bdc92b75bc4f92f83948c7c22fa5a742
+          test "$(git hash-object LibraryCatalog.swift)" = 3b810af6b28a4721ce1141bb4d038b622b616139
+          test "$(git hash-object LibraryTexts.swift)" = a23da62f5e8fdc6b1e89899b8347fa7d6cf6dcd4
+          test "$(git hash-object LibraryView.swift)" = 73ee907b5a7f391022f3b0da3a3c312057e6f882
+          python3 - <<'PY'
+          from pathlib import Path
+          from hashlib import sha256
+          def take(name, lo, hi, digest):
+              data=b''.join(Path(name).read_bytes().splitlines(keepends=True)[lo-1:hi])
+              assert sha256(data).hexdigest()==digest
+              return data
+          def out(name, data):
+              (Path('../inputs')/name).write_bytes(data)
+          # Exact stock declarations only, no rewritten body. Add Foundation
+          # import outside slice for each standalone Foundation compilation unit.
+          out('CollectionCore.swift', b'import Foundation\n'+
+              take('CollectionStore.swift',5,156,'49d30fd3673e5a8557b9953fbaaa9de28144998b856342546636dca516d2ee60')+
+              take('CollectionStore.swift',896,990,'0aebf6e2f05cd6e27b62b7a24938861cf631182529d94e9b5c7d85fc53e51b51'))
+          out('BookCore.swift', b'import Foundation\n'+take('DuoReaderApp.swift',47,75,'f123a085cbfb012df37f1c185b4f9147952d65e43638b2c290bb2f0bc89ba978'))
+          out('CatalogLanguage.swift', take('SourcePolicy.swift',10,12,'c9d0843d5018ef78156339563c28dfb32cd5310b16428f118d057f0de19ad3a6'))
+          out('LibraryCatalog.swift',Path('LibraryCatalog.swift').read_bytes())
+          out('LibraryTexts.swift',Path('LibraryTexts.swift').read_bytes())
+          # Verify the actual SwiftUI retrieval decision's identity only.
+          # Do not compile, extract into executable, or simulate it.
+          take('LibraryView.swift',973,999,'ad9592df6b2e7c03402ea30f36a53a2d782077470b6c7928f834651c3d81647f')
+          PY
+          printf 'DUO_SR1 stage=STOCK_PIN files=6 exact_slices=5 result=PASS RETRIEVE_SOURCE_ONLY\n'
+          cd ../inputs
+          cat > ShelfSearchResolver.swift <<'HELPER'
+          import Foundation
+          
+          /// Isolated search candidate. Inputs must come from the current authoritative
+          /// catalogue/directory snapshot; this resolver does not calculate shelf slots.
+          enum ShelfSearchResolver {
+              struct Location: Equatable {
+                  let rackIndex: Int
+                  let rackTitle: String
+                  let code: String
+                  let slot: Int
+              }
+              struct Book: Equatable {
+                  let storageKey: String
+                  let title: String
+                  let author: String
+                  // nil means a bundled sample, not an invented owned-book location.
+                  let location: Location?
+              }
+              struct Navigation: Equatable {
+                  // Real rack index identifies the action in the current layout, not a
+                  // durable identity. A base category uses the identical action index.
+                  let rackIndex: Int
+                  let title: String
+                  let aliases: [String]
+              }
+              enum Target: Equatable {
+                  case book(Book)
+                  case navigation(Navigation)
+              }
+              enum MatchReason: Int, Equatable {
+                  case exactAddress, exactTitle, exactAuthor, exactNavigation, partialTitle, partialAuthor
+              }
+              struct Match: Equatable {
+                  let target: Target
+                  let reasons: [MatchReason]
+              }
+              enum Resolution: Equatable {
+                  case empty
+                  case notFound
+                  case ambiguousSnapshot
+                  case matches([Match])
+              }
+          
+              static func resolve(_ input: String, books: [Book], navigation: [Navigation]) -> Resolution {
+                  let q = trim(input)
+                  guard !q.isEmpty else { return .empty }
+                  // Never silently take the first edition of an inconsistent key.
+                  // Identical repeated rows from a composed catalogue collapse by owner.
+                  var byKey = [String: Book]()
+                  for book in books {
+                      guard !book.storageKey.isEmpty else { return .ambiguousSnapshot }
+                      if let prior = byKey[book.storageKey], prior != book { return .ambiguousSnapshot }
+                      byKey[book.storageKey] = book
+                  }
+                  var byRack = [Int: Navigation]()
+                  for item in navigation {
+                      guard item.rackIndex >= 0 else { return .ambiguousSnapshot }
+                      if let prior = byRack[item.rackIndex] {
+                          guard prior.title == item.title else { return .ambiguousSnapshot }
+                          byRack[item.rackIndex] = Navigation(rackIndex: item.rackIndex, title: item.title,
+                              aliases: Array(Set(prior.aliases + item.aliases)).sorted())
+                      } else {
+                          byRack[item.rackIndex] = Navigation(rackIndex: item.rackIndex, title: item.title,
+                              aliases: Array(Set(item.aliases)).sorted())
+                      }
+                  }
+                  // Deterministic order is only presentation order; never an automatic
+                  // selection or priority among books at an equal exactness tier.
+                  var exact: [Match] = []
+                  var partial: [Match] = []
+                  for book in byKey.values.sorted(by: { $0.storageKey < $1.storageKey }) {
+                      var reasons: [MatchReason] = []
+                      if let place = book.location, trim(place.code).uppercased() == q.uppercased() {
+                          reasons.append(.exactAddress)
+                      }
+                      if equals(book.title, q) { reasons.append(.exactTitle) }
+                      if equals(book.author, q) { reasons.append(.exactAuthor) }
+                      if !reasons.isEmpty {
+                          exact.append(Match(target: .book(book), reasons: reasons))
+                      } else {
+                          if contains(book.title, q) { reasons.append(.partialTitle) }
+                          if contains(book.author, q) { reasons.append(.partialAuthor) }
+                          if !reasons.isEmpty { partial.append(Match(target: .book(book), reasons: reasons)) }
+                      }
+                  }
+                  for item in byRack.values.sorted(by: { $0.rackIndex < $1.rackIndex }) {
+                      if ([item.title] + item.aliases).contains(where: { equals($0, q) }) {
+                          exact.append(Match(target: .navigation(item), reasons: [.exactNavigation]))
+                      }
+                  }
+                  if !exact.isEmpty { return .matches(exact) }
+                  if !partial.isEmpty { return .matches(partial) }
+                  return .notFound
+              }
+          
+              private static func trim(_ value: String) -> String {
+                  value.trimmingCharacters(in: .whitespacesAndNewlines)
+              }
+              private static func equals(_ value: String, _ query: String) -> Bool {
+                  trim(value).compare(query, options: [.caseInsensitive]) == .orderedSame
+              }
+              private static func contains(_ value: String, _ query: String) -> Bool {
+                  value.localizedCaseInsensitiveContains(query)
+              }
+          }
+          HELPER
+          cat > Fixtures.swift <<'FIXTURE'
+          import Foundation
+          struct Color {
+              init(red: Double, green: Double, blue: Double) {}
+              init(hue: Double, saturation: Double, brightness: Double) {}
+          }
+          struct VolumeSnapshot {}
+          extension URL {
+              static var cachesDirectory: URL {
+                  fatalError("APPLE_CACHES_DIRECTORY_UNAVAILABLE_NOT_TESTED")
+              }
+          }
+          
+          @main struct SearchResolverFixture {
+              typealias R = ShelfSearchResolver
+              static var count = 0
+              static func expect(_ ok: @autoclosure () -> Bool, _ name: String) {
+                  guard ok() else { print("SR1_FAIL case=\(name)"); exit(1) }
+                  count += 1
+                  print("SR1_PASS case=\(name)")
+              }
+              static func volume(_ id: String, _ title: String, _ author: String, _ group: String) -> OwnedVolume {
+                  OwnedVolume(id: id, title: title, author: author, file: id + ".epub", source: nil,
+                              hints: title + "\nfixture only", group: group, manual: true)
+              }
+              static func projection(_ rows: [HallRack], _ directory: RackDirectory) -> ([R.Book], [R.Navigation]) {
+                  let samples = sampleBooks.map { R.Book(storageKey: $0.storageKey, title: $0.title, author: $0.author, location: nil) }
+                  let owners = rows.enumerated().flatMap { rack, row in
+                      row.books.map { book -> R.Book in
+                          guard let place = directory.byBook[book.storageKey],
+                                place.rack == rack, place.book.title == book.title,
+                                place.book.author == book.author, place.book.address == book.address else {
+                              fatalError("inconsistent current directory projection")
+                          }
+                          return R.Book(storageKey: book.storageKey, title: book.title, author: book.author,
+                              location: R.Location(rackIndex: place.rack, rackTitle: row.title,
+                                                   code: place.code, slot: place.book.address.slot))
+                      }
+                  }
+                  let nav = rows.enumerated().map { rack, row -> R.Navigation in
+                      let aliases: [String]
+                      if rack < LibrarySection.allCases.count {
+                          let section = LibrarySection.allCases[rack]
+                          aliases = [section.code, section.name, section.name + "馆", section.title]
+                          precondition(aliases.allSatisfy { LibrarySection.find($0) == section })
+                      } else { aliases = [] }
+                      return R.Navigation(rackIndex: rack, title: row.title, aliases: aliases)
+                  }
+                  return (samples + owners, nav)
+              }
+              static func matches(_ r: R.Resolution) -> [R.Match] {
+                  guard case .matches(let values) = r else { return [] }
+                  return values
+              }
+              static func keys(_ r: R.Resolution) -> [String] {
+                  matches(r).compactMap { match -> String? in if case .book(let b) = match.target { return b.storageKey }; return nil }
+              }
+              static func racks(_ r: R.Resolution) -> [Int] {
+                  matches(r).compactMap { match -> Int? in if case .navigation(let n) = match.target { return n.rackIndex }; return nil }
+              }
+              static func book(_ r: R.Resolution, _ key: String) -> R.Book? {
+                  matches(r).compactMap { match -> R.Book? in if case .book(let b) = match.target { return b }; return nil }.first { $0.storageKey == key }
+              }
+              static func main() {
+                  let lit = [
+                      volume("100001", "Harbor Echo", "Mira", "literature"),
+                      volume("100002", "Beacon", "Mira", "literature"),
+                      volume("100003", "Beaconry", "Beacon Writer", "literature"),
+                      volume("100004", "Plain", "Orchid", "literature"),
+                      volume("100005", "Orchid Story", "Writer Five", "literature"),
+                      volume("100006", "地理", "Writer Six", "literature"),
+                      volume("100007", "Atlas of North", "Nora", "literature")
+                  ]
+                  let geo = [
+                      volume("200001", "Geo One", "Atlas of North", "geography"),
+                      volume("200002", "1-A02", "Address Writer", "geography"),
+                      volume("200003", "A", "Category Writer", "geography"),
+                      volume("200004", "Geo Four", "Writer Four", "geography"),
+                      volume("200005", "Geo Five", "Geo Writer Five", "geography"),
+                      volume("200006", "Geo Six", "Geo Writer Six", "geography"),
+                      volume("200007", "Harbor Echo", "Liu", "geography")
+                  ]
+                  let history = volume("300001", "Harbor Echo", "Mira", "history")
+                  var index = CollectionIndex()
+                  guard let hi = index.groups.firstIndex(where: { $0.id == "history" }) else { exit(1) }
+                  index.groups[hi].name = "文学"
+                  index.volumes = lit + geo + [history]
+                  let rows = HallRack.layout(index)
+                  let d = RackDirectory(rows)
+                  let (books, nav) = projection(rows, d)
+                  func q(_ query: String) -> R.Resolution { R.resolve(query, books: books, navigation: nav) }
+                  expect(books.count == d.byBook.count + sampleBooks.count, "all-real-directory-owners-plus-samples")
+                  expect(q(" \n ") == .empty, "whitespace-query")
+                  expect(q("not available") == .notFound, "no-matches")
+                  expect(keys(q(" bEaCoN\n")) == [lit[1].storageKey], "unique-exact-title-beats-partials")
+                  expect(matches(q("Beacon")).first?.reasons == [.exactTitle], "exact-title-reason")
+                  expect(keys(q("orchid")) == [lit[3].storageKey], "exact-author-beats-title-substring")
+                  expect(matches(q("orchid")).first?.reasons == [.exactAuthor], "exact-author-reason")
+                  expect(keys(q("Atlas of North")) == [lit[6].storageKey, geo[0].storageKey], "exact-title-author-tie-kept")
+                  expect(matches(q("Atlas of North")).map(\.reasons) == [[.exactTitle], [.exactAuthor]], "tie-distinguishes-fields")
+                  expect(keys(q("Harbor Echo")) == [lit[0].storageKey, geo[6].storageKey, history.storageKey], "same-title-three-editions")
+                  expect(keys(q("MIRA")) == [lit[0].storageKey, lit[1].storageKey, history.storageKey], "same-author-retains-all")
+                  expect(book(q("Harbor Echo"), lit[0].storageKey)?.author == "Mira" &&
+                         book(q("Harbor Echo"), geo[6].storageKey)?.author == "Liu" &&
+                         book(q("Harbor Echo"), history.storageKey)?.author == "Mira", "candidate-author-from-owner")
+                  for (n, key) in [lit[0].storageKey, geo[6].storageKey, history.storageKey].enumerated() {
+                      guard let p = d.byBook[key], let loc = book(q("Harbor Echo"), key)?.location else { exit(1) }
+                      expect(loc.code == p.code && loc.slot == p.book.address.slot && loc.rackIndex == p.rack &&
+                             loc.rackTitle == rows[p.rack].title, "actual-place-\(n)")
+                  }
+                  expect(keys(q("1-a02")) == [lit[0].storageKey, geo[1].storageKey], "address-and-title-collision")
+                  expect(matches(q("1-A02")).map(\.reasons) == [[.exactAddress], [.exactTitle]], "collision-reason-distinct")
+                  expect(keys(q("2-b01")) == [geo[6].storageKey] && matches(q("2-b01")).first?.reasons == [.exactAddress], "unique-current-address")
+                  expect(keys(q("1-A01")).isEmpty && q("1-A01") == .notFound, "sample-no-invented-owned-address")
+                  expect(keys(q("地理")) == [lit[5].storageKey] && racks(q("地理")) == [1], "book-category-collision")
+                  expect(keys(q("A")) == [geo[2].storageKey] && racks(q("A")) == [0], "book-category-code-collision")
+                  expect(racks(q("文学")) == [0, 6], "same-rack-title-distinct-actions")
+                  expect(racks(q("文学馆")) == [0], "category-alias-base-action")
+                  expect(racks(q("文学 · 2")) == [4], "exact-overflow-rack-title")
+                  expect(racks(q("地图测绘")) == [3], "actual-category-full-name")
+                  expect(keys(q("Beaconr")) == [lit[2].storageKey], "partial-title-when-no-exact")
+                  expect(keys(q("Writer F")) == [lit[4].storageKey, geo[3].storageKey, geo[4].storageKey], "partial-author-multiple")
+                  expect(keys(q("港来")) == ["reader.sample.mist"] && book(q("港来"), "reader.sample.mist")?.location == nil, "stock-sample-partial-title")
+                  expect(keys(q("苏蔓青")) == ["reader.sample.night"], "stock-sample-exact-author")
+                  let reversed = R.resolve("Harbor Echo", books: Array(books.reversed()), navigation: Array(nav.reversed()))
+                  expect(reversed == q("Harbor Echo"), "stable-order-not-first-row")
+                  expect(R.resolve("Harbor Echo", books: books + [books.first!], navigation: nav + [nav.first!]) == q("Harbor Echo"), "identical-duplicate-row-collapse")
+                  let prior = books.first!
+                  let conflict = R.Book(storageKey: prior.storageKey, title: "changed title", author: prior.author, location: prior.location)
+                  expect(R.resolve("Harbor Echo", books: books + [conflict], navigation: nav) == .ambiguousSnapshot, "conflicting-owner-fails-closed")
+                  expect(R.resolve("Harbor Echo", books: books, navigation: nav + [R.Navigation(rackIndex: 0,title: "wrong rack",aliases: [])]) == .ambiguousSnapshot, "conflicting-rack-fails-closed")
+                  // Corrupt duplicate physical slot in an isolated synthetic rack: the
+                  // real directory still gives both owners its actual Place.code.
+                  let first = rows[0].books[0]
+                  let second = rows[0].books[1]
+                  let overlapping = Book(storageKey: second.storageKey, title: second.title, author: second.author,
+                      color: second.color, text: second.text, owned: second.owned, placement: first.address)
+                  let overlapRows = [HallRack(groupID: rows[0].groupID, title: rows[0].title, books: [first, overlapping])]
+                  let overlapDirectory = RackDirectory(overlapRows)
+                  let (overlapBooks, overlapNav) = projection(overlapRows, overlapDirectory)
+                  let sharedCode = overlapDirectory.byBook[first.storageKey]!.code
+                  expect(overlapDirectory.byBook[second.storageKey]?.code == sharedCode, "actual-duplicate-place-code-fixture")
+                  let overlap = R.resolve(sharedCode, books: overlapBooks, navigation: overlapNav)
+                  expect(keys(overlap) == [first.storageKey, second.storageKey] &&
+                         matches(overlap).allSatisfy { $0.reasons == [.exactAddress] }, "duplicate-location-never-first-match")
+                  let before = q("2-A01")
+                  expect(keys(before) == [lit[6].storageKey], "old-code-current-owner")
+                  index.archive([lit[0].id])
+                  let archivedRows = HallRack.layout(index)
+                  let archivedDirectory = RackDirectory(archivedRows)
+                  let (archiveBooks, archiveNav) = projection(archivedRows, archivedDirectory)
+                  func a(_ query: String) -> R.Resolution { R.resolve(query, books: archiveBooks, navigation: archiveNav) }
+                  expect(keys(a("Harbor Echo")) == [geo[6].storageKey, history.storageKey], "archived-owner-absent")
+                  expect(keys(a("Atlas of North")) == [lit[6].storageKey, geo[0].storageKey], "moved-owner-title-identity-stable")
+                  expect(book(a("Atlas of North"), lit[6].storageKey)?.location?.code == archivedDirectory.byBook[lit[6].storageKey]?.code &&
+                         book(a("Atlas of North"), lit[6].storageKey)?.location?.code != book(before, lit[6].storageKey)?.location?.code,
+                         "moved-owner-live-location-reprojected")
+                  expect(keys(a("2-A01")) == [geo[6].storageKey], "reallocated-code-no-stale-owner")
+                  index.recover([lit[0].id])
+                  let restoredRows = HallRack.layout(index)
+                  let (restoredBooks, restoredNav) = projection(restoredRows, RackDirectory(restoredRows))
+                  expect(R.resolve("Harbor Echo", books: restoredBooks, navigation: restoredNav) == q("Harbor Echo"), "recovery-current-owner-restored")
+                  print("SR1_FIXTURE_PASS cases=\(count) CANDIDATE_NOT_STOCK_RETRIEVE APPLE_NOT_RUN")
+              }
+          }
+          FIXTURE
+          sha256sum -c <<'PINS'
+          0cdd1d98ed4fe043b663cf840b4d32ec6804e5fa1a052a6adfb4342dbef3455c  ShelfSearchResolver.swift
+          a461d36dd664420c7fc0fc96c4e09ef0d938ec804e76d257fa180f34dd34b332  Fixtures.swift
+          PINS
+          test "$(git hash-object ShelfSearchResolver.swift)" = ad3452b653c3ba136cf2f64577ed5cc763a6635d
+          test "$(git hash-object Fixtures.swift)" = 142eeba9c04c4be5dd03de6fdd45570ab69ae56a
+          stage=IMAGE_FETCH
+          image='docker.io/library/swift@sha256:dea1cda968f50709f8a40d68efc84248c2402a12ec03bf2b0ca76cbafc939a39'
+          timeout 110s docker pull "$image" > ../image.log 2>&1
+          printf 'DUO_SR1 stage=IMAGE_FETCH result=PASS\n'
+          stage=ISOLATED_SWIFT
+          timeout 120s docker run --rm -i --pull=never --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges --user "$(id -u):$(id -g)" \
+            --tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777,size=512m \
+            --mount "type=bind,src=$PWD,dst=/fixtures,readonly" --workdir /fixtures \
+            -e HOME=/tmp -e CLANG_MODULE_CACHE_PATH=/tmp/module-cache "$image" /bin/bash -se <<'SWIFT'
+          set -euo pipefail
+          stage=SWIFT_VERSION
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_SR1 container_stage=%s result=FAIL\n" "$stage"; fi; exit "$rc"' EXIT
+          test "$(uname -m)" = x86_64
+          swiftc --version
+          swiftc --version | grep -Eq 'Swift version 6\.4\.3([[:space:]]|$)'
+          swiftc --version | grep -Eq '^Target: x86_64-.*linux'
+          printf 'DUO_SR1 stage=SWIFT_VERSION swift=6.4.3 platform=linux-x86_64 result=PASS\n'
+          stage=COMPILE
+          timeout 80s swiftc -swift-version 5 -parse-as-library CollectionCore.swift BookCore.swift CatalogLanguage.swift LibraryCatalog.swift LibraryTexts.swift ShelfSearchResolver.swift Fixtures.swift -o /tmp/sr1-fixture
+          printf 'DUO_SR1 stage=COMPILE result=PASS NONVISUAL_TYPE_SHIMS Color_VolumeSnapshot_URLCacheTrap\n'
+          stage=FIXTURE
+          timeout 25s /tmp/sr1-fixture > /tmp/sr1-stdout || { rc=$?; cat /tmp/sr1-stdout; exit "$rc"; }
+          cat /tmp/sr1-stdout
+          test "$(grep -c '^SR1_PASS case=' /tmp/sr1-stdout)" = 41
+          test "$(wc -l < /tmp/sr1-stdout)" = 42
+          test "$(tail -n1 /tmp/sr1-stdout)" = 'SR1_FIXTURE_PASS cases=41 CANDIDATE_NOT_STOCK_RETRIEVE APPLE_NOT_RUN'
+          printf 'DUO_SR1 stage=FIXTURE result=PASS scope=CANDIDATE_RESOLVER_STOCK_DIRECTORY_SYNTHETIC_ONLY APPLE_NOT_RUN\n'
+          SWIFT
