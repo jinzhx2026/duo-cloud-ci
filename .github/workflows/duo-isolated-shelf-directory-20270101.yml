@@ -1,0 +1,212 @@
+name: Duo isolated Linux stock shelf directory regression
+'on':
+  push:
+    branches:
+      - codex/linux-shelf-directory-20270101
+    paths:
+      - .github/workflows/duo-isolated-shelf-directory-20270101.yml
+permissions: {}
+jobs:
+  shelf-directory:
+    if: >
+      github.repository == 'jinzhx2026/duo-cloud-ci' && github.event.repository.private == false &&
+      github.ref == 'refs/heads/codex/linux-shelf-directory-20270101' && github.run_attempt == '1' &&
+      github.event.created == false && github.event.deleted == false && github.event.forced == false &&
+      github.event.before == '0c8ad985889edfef7a5e9fbc36c5da8a1d6c9c2d' &&
+      github.event.head_commit.message == 'Run isolated stock Linux shelf directory regression'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Pin exact public stock slices and execute nonvisual directory fixtures
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          unset GH_TOKEN GITHUB_TOKEN || :
+          stage=ENV_HOST
+          work=$(mktemp -d)
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "SHELF_CI stage=%s result=FAIL\n" "$stage"; fi; rm -rf -- "$work"; exit "$rc"' EXIT
+          cd "$work"
+          for tool in curl git sha256sum timeout docker uname python3; do command -v "$tool" >/dev/null; done
+          test "$(uname -m)" = x86_64
+          stage=PIN
+          mkdir source inputs
+          root=https://raw.githubusercontent.com/jinzhx2026/duo-reader/1cede001a6f0767e31b81f4980e47b206ff31c60/DuoReader
+          for name in CollectionStore DuoReaderApp SourcePolicy LibraryCatalog LibraryTexts LibraryView; do
+            curl --proto '=https' --tlsv1.2 --fail --silent --show-error --connect-timeout 10 --max-time 25 "$root/$name.swift" -o "source/$name.swift"
+          done
+          cd source
+          sha256sum -c <<'PINS'
+          3368b3723bf4f36ef0dcd02fd61a8a432a416d15af45a6b253ed202bdbd1586d  CollectionStore.swift
+          d3dfaba6264999198f5367e4c1536715ee3d5ce73e8dae2d9a47db9fbd9b06f9  DuoReaderApp.swift
+          35461b1e43edec67c4a142beb3b5ca9dd3b040f58ba6e32ea8ca7cc9094dcd3f  SourcePolicy.swift
+          1dec9eb355a2adca7c7d89db3f6f36720c55a3d5f0b7e410eaac757ce513dec9  LibraryCatalog.swift
+          051c91a158f081d937e6cc469901e6a2d9dc8fd9f53d8cadcbcf7e64bb4385d8  LibraryTexts.swift
+          34660558828a15d1ac624154c89623c2b22d80649541cff7505e2ba96bcf20a1  LibraryView.swift
+          PINS
+          test "$(git hash-object CollectionStore.swift)" = 523db497f38d35e92b6376ee8553f51204928efb
+          test "$(git hash-object DuoReaderApp.swift)" = 016e75ab3f5888f3d121016eb8859f39d3468cd2
+          test "$(git hash-object SourcePolicy.swift)" = 749521d1bdc92b75bc4f92f83948c7c22fa5a742
+          test "$(git hash-object LibraryCatalog.swift)" = 3b810af6b28a4721ce1141bb4d038b622b616139
+          test "$(git hash-object LibraryTexts.swift)" = a23da62f5e8fdc6b1e89899b8347fa7d6cf6dcd4
+          test "$(git hash-object LibraryView.swift)" = 73ee907b5a7f391022f3b0da3a3c312057e6f882
+          python3 - <<'PY'
+          from pathlib import Path
+          from hashlib import sha256
+          def take(name, lo, hi, digest):
+              data=b''.join(Path(name).read_bytes().splitlines(keepends=True)[lo-1:hi])
+              assert sha256(data).hexdigest()==digest
+              return data
+          def out(name, data):
+              (Path('../inputs')/name).write_bytes(data)
+          # Exact stock declarations only, no rewritten body. Add Foundation
+          # import outside slice for each standalone Foundation compilation unit.
+          out('CollectionCore.swift', b'import Foundation\n'+
+              take('CollectionStore.swift',5,156,'49d30fd3673e5a8557b9953fbaaa9de28144998b856342546636dca516d2ee60')+
+              take('CollectionStore.swift',896,990,'0aebf6e2f05cd6e27b62b7a24938861cf631182529d94e9b5c7d85fc53e51b51'))
+          out('BookCore.swift', b'import Foundation\n'+take('DuoReaderApp.swift',47,75,'f123a085cbfb012df37f1c185b4f9147952d65e43638b2c290bb2f0bc89ba978'))
+          out('CatalogLanguage.swift', take('SourcePolicy.swift',10,12,'c9d0843d5018ef78156339563c28dfb32cd5310b16428f118d057f0de19ad3a6'))
+          out('LibraryCatalog.swift',Path('LibraryCatalog.swift').read_bytes())
+          out('LibraryTexts.swift',Path('LibraryTexts.swift').read_bytes())
+          # Verify the actual SwiftUI retrieval decision's identity only.
+          # Do not compile, extract into executable, or simulate it.
+          take('LibraryView.swift',973,999,'ad9592df6b2e7c03402ea30f36a53a2d782077470b6c7928f834651c3d81647f')
+          PY
+          printf 'SHELF_CI stage=STOCK_PIN files=6 exact_slices=5 result=PASS RETRIEVE_SOURCE_ONLY\n'
+          cd ../inputs
+          cat > Fixtures.swift <<'FIXTURE'
+          import Foundation
+          
+          // Inert storage-only placeholders for Apple UI dependencies. No color,
+          // snapshot, rendering, UI state, or retrieval decision is implemented here.
+          struct Color {
+              init(red: Double, green: Double, blue: Double) {}
+              init(hue: Double, saturation: Double, brightness: Double) {}
+          }
+          struct VolumeSnapshot {}
+          
+          @main struct StockShelfDirectoryFixtures {
+              static var checks = 0
+              static var failures = 0
+              static func expect(_ value: @autoclosure () -> Bool, _ name: String) {
+                  checks += 1
+                  if !value() {
+                      failures += 1
+                      print("SHELF_FAIL check=\(checks) case=\(name)")
+                  }
+              }
+              static func volume(_ id: String, _ title: String, _ author: String, _ group: String) -> OwnedVolume {
+                  OwnedVolume(id: id, title: title, author: author, file: id + ".epub", source: nil,
+                              hints: title + "\nfixture only", group: group, manual: true)
+              }
+              static func expectLevels(_ actual: [HallLevel], _ ids: [Int], _ racks: [[Int]], _ counts: [Int], _ label: String) {
+                  expect(actual.map(\.id) == ids, label + "-floors")
+                  expect(actual.map(\.racks) == racks, label + "-absolute-racks")
+                  expect(actual.map(\.count) == counts, label + "-whole-floor-count")
+              }
+              static func main() {
+                  let lit = [
+                      volume("100001", "Harbor Echo", "Mira", "literature"),
+                      volume("100002", "Lit Two", "Writer Two", "literature"),
+                      volume("100003", "Lit Three", "Writer Three", "literature"),
+                      volume("100004", "Lit Four", "Writer Four", "literature"),
+                      volume("100005", "Lit Five", "Writer Five", "literature"),
+                      volume("100006", "Lit Six", "Writer Six", "literature"),
+                      volume("100007", "Atlas of North", "Nora", "literature")
+                  ]
+                  let geo = [
+                      volume("200001", "Geo One", "Atlas of North", "geography"),
+                      volume("200002", "Geo Two", "Geo Writer Two", "geography"),
+                      volume("200003", "Geo Three", "Geo Writer Three", "geography"),
+                      volume("200004", "Geo Four", "Geo Writer Four", "geography"),
+                      volume("200005", "Geo Five", "Geo Writer Five", "geography"),
+                      volume("200006", "Geo Six", "Geo Writer Six", "geography"),
+                      volume("200007", "Harbor Echo", "Liu", "geography")
+                  ]
+                  let hist = volume("300001", "Harbor Echo", "Mira", "history")
+                  var index = CollectionIndex()
+                  index.volumes = lit + geo + [hist]
+                  let rows = HallRack.layout(index)
+                  let d = RackDirectory(rows)
+                  expect(rows.map(\.groupID) == ["literature","geography","astronomy","maps","literature","geography","history"], "rack-order")
+                  expect(rows.map { $0.books.count } == [6,6,0,0,1,1,1], "rack-counts")
+                  expect(rows.map(\.title) == ["文学","地理","天文","地图","文学 · 2","地理 · 2","历史"], "rack-titles")
+                  expect(sampleBooks.map { $0.address.number } == ["A01","B01","C01","D01"], "actual-stock-sample-reserved")
+                  expect(d.byBook.count == 15, "all-owned-distinct-keys")
+                  expect(d.lookup(" 1-a02\n")?.book.storageKey == lit[0].storageKey, "trim-and-case-fold-code")
+                  expect(d.lookup("1-A01") == nil, "owned-directory-does-not-relabel-sample")
+                  expect(d.lookup("1-A07")?.book.storageKey == lit[5].storageKey, "floor1-last-ordinal")
+                  expect(d.lookup("2-A01")?.book.storageKey == lit[6].storageKey, "literature-next-floor")
+                  expect(d.lookup("2-B01")?.book.storageKey == geo[6].storageKey, "geography-next-floor")
+                  expect(d.lookup("2-C01")?.book.storageKey == hist.storageKey, "history-next-floor")
+                  expect(d.lookup("2-D01") == nil, "last-floor-gap")
+                  expect(d.lookup("Harbor Echo") == nil, "directory-accepts-code-not-title")
+                  expect(d.lookup("1-B02")?.book.address.slot == 28, "physical-slot-before")
+                  expect(d.lookup("1-B03")?.book.address.slot == 22, "physical-slot-alternating")
+                  expect(d.lookup("2-A01")?.book.address.slot == 25, "new-level-center-slot")
+                  expect(d.byBook[lit[0].storageKey]?.book.author == "Mira", "same-title-first-owner")
+                  expect(d.byBook[geo[6].storageKey]?.book.author == "Liu", "same-title-other-author")
+                  expect(d.byBook[hist.storageKey]?.book.author == "Mira" &&
+                         d.byBook[hist.storageKey]?.book.storageKey != d.byBook[lit[0].storageKey]?.book.storageKey,
+                         "same-title-author-distinct-owner")
+                  // The actual HallLevel function returns matching racks and whole-floor
+                  // counts, not individual results or unique retrieval decisions.
+                  expectLevels(HallLevel.matching(rows, query: ""), [0,1], [[0,1,2,3],[4,5,6]], [12,3], "blank-directory")
+                  expectLevels(HallLevel.matching(rows, query: "2"), [1], [[4,5,6]], [3], "floor-number")
+                  expectLevels(HallLevel.matching(rows, query: " harbor echo "), [0,1], [[0],[5,6]], [12,3], "same-title")
+                  expectLevels(HallLevel.matching(rows, query: "MIRA"), [0,1], [[0],[6]], [12,3], "same-title-author-two-racks")
+                  expectLevels(HallLevel.matching(rows, query: "liu"), [1], [[5]], [3], "other-author-substring")
+                  expectLevels(HallLevel.matching(rows, query: "atlas of north"), [0,1], [[1],[4]], [12,3], "exact-title-also-other-author")
+                  expectLevels(HallLevel.matching(rows, query: "2-b01"), [1], [[5]], [3], "code-query")
+                  expectLevels(HallLevel.matching(rows, query: "none reserved"), [], [], [], "no-matches")
+                  expectLevels(HallLevel.matching(rows, query: "文学"), [0,1], [[0],[4]], [12,3], "rack-title-substring")
+                  expect(LibrarySection.find("a") == .literature && LibrarySection.find("地图馆") == .cartography,
+                         "stock-category-input")
+                  expect(LibrarySection.find("文学not") == nil, "stock-category-no-prefix")
+                  // Archive changes physical layout; storageKey is durable, code is not.
+                  let before = index.volumes.map(\.id)
+                  index.archive([lit[0].id])
+                  expect(index.volumes.count == 14 && index.bin.map(\.id) == [lit[0].id], "archive")
+                  let archivedRows = HallRack.layout(index)
+                  let archived = RackDirectory(archivedRows)
+                  expect(archivedRows.count == 6, "archive-removes-empty-overflow")
+                  expect(archived.byBook[lit[0].storageKey] == nil, "archive-not-in-live-directory")
+                  expect(archived.byBook[lit[6].storageKey]?.code == "1-A07", "existing-owner-moves-inward")
+                  expect(archived.lookup("2-A01")?.book.storageKey == geo[6].storageKey, "old-code-reallocated-other-owner")
+                  expectLevels(HallLevel.matching(archivedRows, query: "Harbor Echo"), [1], [[4,5]], [2], "same-title-after-archive")
+                  index.recover([lit[0].id])
+                  expect(index.volumes.map(\.id) == before && index.bin.isEmpty, "recover-original-order")
+                  let restored = RackDirectory(HallRack.layout(index))
+                  expect(restored.lookup("1-A02")?.book.storageKey == lit[0].storageKey, "recover-original-address")
+                  expect(restored.lookup("2-A01")?.book.storageKey == lit[6].storageKey, "recover-other-address")
+                  index.recover([lit[0].id])
+                  expect(index.volumes.map(\.id) == before, "recover-no-duplicate")
+                  print("SHELF_STOCK_DIRECTORY_RESULT checks=\(checks) failures=\(failures) RETRIEVE_NOT_RUN APPLE_NOT_RUN")
+                  if failures != 0 { exit(1) }
+              }
+          }
+          FIXTURE
+          stage=IMAGE_FETCH
+          image='docker.io/library/swift@sha256:dea1cda968f50709f8a40d68efc84248c2402a12ec03bf2b0ca76cbafc939a39'
+          timeout 110s docker pull "$image" > ../image.log 2>&1
+          printf 'SHELF_CI stage=IMAGE_FETCH result=PASS\n'
+          stage=ISOLATED_SWIFT
+          timeout 120s docker run --rm -i --pull=never --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges --user "$(id -u):$(id -g)" \
+            --tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777,size=512m \
+            --mount "type=bind,src=$PWD,dst=/fixtures,readonly" --workdir /fixtures \
+            -e HOME=/tmp -e CLANG_MODULE_CACHE_PATH=/tmp/module-cache "$image" /bin/bash -se <<'SWIFT'
+          set -euo pipefail
+          stage=SWIFT_VERSION
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "SHELF_CI container_stage=%s result=FAIL\n" "$stage"; fi; exit "$rc"' EXIT
+          test "$(uname -m)" = x86_64
+          swiftc --version
+          swiftc --version | grep -Eq 'Swift version 6\.4\.3([[:space:]]|$)'
+          swiftc --version | grep -Eq '^Target: x86_64-.*linux'
+          printf 'SHELF_CI stage=SWIFT_VERSION swift=6.4.3 platform=linux-x86_64 result=PASS\n'
+          stage=COMPILE
+          timeout 80s swiftc -swift-version 5 -parse-as-library CollectionCore.swift BookCore.swift CatalogLanguage.swift LibraryCatalog.swift LibraryTexts.swift Fixtures.swift -o /tmp/shelf-fixture
+          printf 'SHELF_CI stage=COMPILE result=PASS NONVISUAL_TYPE_SHIMS Color_VolumeSnapshot\n'
+          stage=FIXTURE
+          timeout 25s /tmp/shelf-fixture
+          SWIFT
