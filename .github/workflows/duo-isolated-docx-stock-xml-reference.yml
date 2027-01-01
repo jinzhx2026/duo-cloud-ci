@@ -1,0 +1,297 @@
+name: Duo isolated DOCX stock XML reference boundaries
+on:
+  push:
+    branches: [codex/duo-docx-stock-xml-reference-independent]
+    paths: [.github/workflows/duo-isolated-docx-stock-xml-reference.yml]
+permissions: {}
+concurrency:
+  group: duo-isolated-docx-stock-xml-reference
+  cancel-in-progress: false
+jobs:
+  stock-xml-reference:
+    if: >-
+      github.repository == 'jinzhx2026/duo-cloud-ci' && github.event.repository.private == false &&
+      github.ref == 'refs/heads/codex/duo-docx-stock-xml-reference-independent' && github.run_attempt == '1' &&
+      github.event.created == false && github.event.deleted == false && github.event.forced == false &&
+      github.event.before == '0c8ad985889edfef7a5e9fbc36c5da8a1d6c9c2d' && github.event.head_commit.message == 'Run isolated DOCX stock XML reference boundaries'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Build official pinned ZIPFoundation and exact stock DOCX parser
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          unset GH_TOKEN GITHUB_TOKEN || :
+          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+          t=$(mktemp -d)
+          stage=FETCH
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DOCX_STOCK_XML stage=%s result=FAIL\n" "$stage"; fi; rm -rf -- "$t"; exit "$rc"' EXIT
+          cd "$t"
+          test "$(uname -m)" = x86_64
+          git init -q source
+          timeout 80s git -C source -c credential.helper= fetch -q --no-tags --depth=1 https://github.com/jinzhx2026/duo-reader.git 0246f744fd5b1be967f16a7f12580e1fd24ab4c7 5442197b82411cfd2385ca0fa7840f3857349dd3 8f182df4169813a3aa14f458db517ccbfd580d1e 748d3f0cff02b76acf5f1b7e16bc460be3bae278 dfc33abc57c266d007bf0152577f257875720064 >fetch.log 2>&1
+          stage=DEPENDENCY
+          git init -q upstream
+          timeout 80s git -C upstream -c credential.helper= fetch -q --no-tags --depth=1 https://github.com/weichsel/ZIPFoundation.git refs/tags/0.9.19 >dependency.log 2>&1
+          test "$(git --no-replace-objects -C upstream rev-parse 'FETCH_HEAD^{commit}')" = 02b6abe5f6eef7e3cbd5f247c5cc24e246efcfe0
+          test "$(git --no-replace-objects -C upstream rev-parse 'FETCH_HEAD^{tree}')" = c9636773a59ac51af7aa84f4ec18f050f716a56a
+          printf 'DOCX_STOCK_XML stage=DEPENDENCY result=PASS version=0.9.19\n'
+          mkdir scripts
+          stage=PIN
+          timeout 25s python3 -I -B - >pin.log 2>&1 <<'PY'
+          from pathlib import Path
+          import hashlib,subprocess
+          commit='0246f744fd5b1be967f16a7f12580e1fd24ab4c7'
+          def git(*a):
+              return subprocess.check_output(['git','--no-replace-objects','-C','source',*a])
+          def blob(b):
+              return hashlib.sha1(b'blob '+str(len(b)).encode()+b'\0'+b).hexdigest()
+          assert git('rev-parse',commit+'^{commit}').decode().strip()==commit
+          assert git('rev-parse',commit+'^{tree}').decode().strip()=='1a312a51cd87c5a00c820e0de1872663e4f2efcd'
+          p='ci/d04-strict-epub-admission-draft/'
+          pins={'prepare.py':'cf612a099ab73892e7aaf50a5a2f73adfc25f94d','StrictCopiedEPUBAdmissionChecks.swift':'4c1ffdb0fa07d0a7e457eebd72be3b027fd2041c','recipe.json':'e286447df4e91bb3108f31e01553e77f585a78fb','README.md':'74c770d749ca1feed5edb9dcee77efcf3d8db03a'}
+          for q,h in pins.items():
+              spec=commit+':'+p+q
+              assert git('rev-parse',spec).decode().strip()==h
+              assert git('cat-file','-t',h).strip()==b'blob'
+              b=git('show',spec)
+              assert blob(b)==h
+              if q!='README.md': (Path('scripts')/q).write_bytes(b)
+          compat='8f182df4169813a3aa14f458db517ccbfd580d1e'
+          assert git('rev-parse',compat+'^{commit}').decode().strip()==compat
+          assert git('rev-parse',compat+'^{tree}').decode().strip()=='cc0c7513a5964882289463148abfedecad87489f'
+          p='ci/d04-epub-linux-cookie-compat-draft/'
+          pins={'linux-compat.recipe.json':'715ca8eff2f80293895d461965bc855a90c33cd8','apply_compat.py':'49012719a50e8bdc822a7dd21af42f2199c6a501','README.md':'a712c72b5e22e029161c7e9bbb600f3fc692d44c'}
+          for q,h in pins.items():
+              spec=compat+':'+p+q
+              assert git('rev-parse',spec).decode().strip()==h
+              assert git('cat-file','-t',h).strip()==b'blob'
+              b=git('show',spec)
+              assert blob(b)==h
+              if q!='README.md': (Path('scripts')/q).write_bytes(b)
+          PY
+          printf 'DOCX_STOCK_XML stage=PIN result=PASS fixture_inputs=4 compat_inputs=3\n'
+          stage=PREPARE
+          timeout 100s python3 -I -B scripts/prepare.py "$PWD/source" "$PWD/upstream" "$PWD/prepared" >prepare.log 2>&1
+          test "$(cat prepare.log)" = 'D04 STRICT COPIED EPUB SOURCE VERIFIED'
+          printf 'DOCX_STOCK_XML stage=PREPARE result=PASS official_modulemaps=1 product_units=4\n'
+          stage=COMPAT
+          timeout 30s python3 -I -B scripts/apply_compat.py "$PWD/prepared" "$PWD/inputs" >compat.log 2>&1
+          test "$(cat compat.log)" = 'D04 EPUB LINUX COOKIE COMPAT SOURCE VERIFIED'
+          printf 'DOCX_STOCK_XML stage=COMPAT result=PASS changed_upstream_files=1 original_untouched=YES\n'
+          stage=STOCK_PREP
+          timeout 25s python3 -I -B - >stock-prep.log 2>&1 <<'PY'
+          import subprocess, shutil, json
+          import base64,hashlib,io,zipfile
+          from pathlib import Path
+          from xml.etree import ElementTree as ET
+          def generate(original, out):
+              assert len(original)==34090 and hashlib.sha256(original).hexdigest()=="8a6e7e279d6d803a0f7868331c584555ce6e117acf2bb7e181f1dbaa28b4cde2"
+              document='word/document.xml'; notes='word/footnotes.xml'
+              ref=b'<w:footnoteReference w:id="1"/>'
+              paragraph='原文末句：潮线 D09。'.encode()
+              grid='<w:tcPr><w:tcW w:type="dxa" w:w="4320"/></w:tcPr><w:p><w:r><w:t>区域'.encode()
+              def replace(raw, old, new):
+                  assert raw.count(old)==1
+                  return raw.replace(old,new,1)
+              with zipfile.ZipFile(io.BytesIO(original)) as z:
+                  names=z.namelist()
+                  assert len(names)==len(set(names))==13 and z.testzip() is None
+                  parts={name:z.read(name) for name in names}
+              d,n=parts[document],parts[notes]
+              note=n[n.index(b'<w:footnote w:id="1">'):n.index(b'</w:footnote>')+len(b'</w:footnote>')]
+              edits={
+                  "repeat.docx":(document,replace(d,ref,ref+ref)),
+                  "unicode.docx":(document,replace(d,paragraph,(paragraph.decode()+" é e\u0301 &amp;lt; &lt;").encode())),
+                  "mismatch.docx":(notes,replace(n,b'<w:footnote w:id="1">',b'<w:footnote w:id="2">')),
+                  "duplicate.docx":(notes,replace(n,note,note+note)),
+                  "negative.docx":(document,replace(d,ref,b'<w:footnoteReference w:id="-1"/>')),
+                  "merged.docx":(document,replace(d,grid,grid.replace(b'</w:tcPr>',b'<w:gridSpan w:val="2"/></w:tcPr>',1))),
+              }
+              samples={"original.docx":original}
+              for name,(changed_part,modified) in edits.items():
+                  ET.fromstring(modified)
+                  buf=io.BytesIO()
+                  with zipfile.ZipFile(buf,"w",compression=zipfile.ZIP_STORED,allowZip64=False) as z:
+                      for entry in names:
+                          info=zipfile.ZipInfo(entry,(2020,1,1,0,0,0)); info.compress_type=zipfile.ZIP_STORED
+                          info.create_system=3; info.external_attr=0o100644<<16
+                          z.writestr(info,modified if entry==changed_part else parts[entry])
+                  samples[name]=buf.getvalue()
+                  with zipfile.ZipFile(io.BytesIO(samples[name])) as z:
+                      assert z.namelist()==names and z.testzip() is None
+                      assert [entry for entry in names if z.read(entry)!=parts[entry]]==[changed_part]
+                      assert z.read(changed_part)==modified
+              for name,raw in samples.items(): (out/name).write_bytes(raw)
+              return {name:hashlib.sha256(raw).hexdigest() for name,raw in sorted(samples.items())}
+          
+          def blob(b):
+              return hashlib.sha1(b'blob '+str(len(b)).encode()+b'\0'+b).hexdigest()
+          def git(*a):
+              return subprocess.check_output(['git','--no-replace-objects','-C','source',*a],timeout=15)
+          commit='748d3f0cff02b76acf5f1b7e16bc460be3bae278'
+          assert git('rev-parse',commit+'^{commit}').decode().strip()==commit
+          assert git('rev-parse',commit+'^{tree}').decode().strip()=='27f2874c2298f25f777443747debb75bdcd70280'
+          stock=git('show',commit+':DuoReader/ImportedBook.swift')
+          assert blob(stock)=='e757f01a711ec3d12bb3e1ad4411a9ee1a22af7d'
+          root=Path('resolver'); root.mkdir(mode=0o700)
+          fixture=root/'fixture'; fixture.mkdir(mode=0o700)
+          for name in ['zip-src','cz']:
+              shutil.copytree(Path('inputs')/name,root/name)
+          assert len(list(root.rglob('module.modulemap')))==1
+          assert blob((root/'zip-src/Archive+MemoryFile.swift').read_bytes())=='b0d7387bafd7caaead1e26186f9ac245eb3138c7'
+          assert blob((root/'cz/module.modulemap').read_bytes())=='9d402b04ab8921326d38cfab5d6040f4647f37da'
+          assert blob((root/'cz/shim.h').read_bytes())=='a04f44214b4cd2d636a420cab6e6eff8fd351dfd'
+          pins=json.loads(Path('inputs/upstream-pins.json').read_text())
+          assert {Path(k).name for k in pins}=={p.name for p in (root/'zip-src').iterdir()}
+          for q,h in pins.items():
+              name=Path(q).name
+              assert blob((root/'zip-src'/name).read_bytes())==('b0d7387bafd7caaead1e26186f9ac245eb3138c7' if name=='Archive+MemoryFile.swift' else h)
+          (fixture/'ImportedBook.swift').write_bytes(stock)
+          donor='dfc33abc57c266d007bf0152577f257875720064'
+          assert git('rev-parse',donor+'^{commit}').decode().strip()==donor
+          encoded=git('show',donor+':ci/docx-sdk273/Harbor.b64')
+          assert blob(encoded)=='4b557d92ac51e9cbb0da77b9a5b22d72c97171e2'
+          raw=base64.b64decode(b''.join(encoded.splitlines()),validate=True)
+          hashes=generate(raw,fixture)
+          assert hashes=={"duplicate.docx":"fd4bfcc4525ca795bb071f6bf70a75731117cf60285d0569e82a9ed164f7d388","merged.docx":"0228d482e2e0cb2bd0e9692fc4c7ec50c735c01ffe767a0fd0400cd9d906773c","mismatch.docx":"1af4941cfb257e5a056279202e9461da8e15d3a0a359e5538c7b101d25567a1c","negative.docx":"2e7772a4b2bd8942af0c05124e53417f9641b42a223f164b1d4e47b7e927441c","original.docx":"8a6e7e279d6d803a0f7868331c584555ce6e117acf2bb7e181f1dbaa28b4cde2","repeat.docx":"c75b417af81b27325a7f7830e95afbce18e1cca94326d9680613cd2190a88efe","unicode.docx":"8171b0e32e79fb4542cbcb619ed34f0a735b88f6df32bf48a8316717f80a1c29"}
+          PY
+          cat > resolver/fixture/DOCXStockXMLChecks.swift <<'FIXTURE'
+          import Foundation
+          @main struct DOCXStockXMLChecks {
+              enum CheckFailure: Error { case mismatch }
+              static func require(_ condition: Bool) throws {
+                  guard condition else { throw CheckFailure.mismatch }
+              }
+              static let expected = [
+                  "雾港观测记录", "清晨，白鹭停在石桥尽头。〔脚注1〕", "第一节 潮线",
+                  "表1 第1行 第1列：区域", "表1 第1行 第2列：水位", "表1 第2行 第1列：东岸",
+                  "表1 第2行 第2列：三米", "〔图形仅保留于原件〕", "图一：蓝色与绿色柱。",
+                  "原文末句：潮线 D09。", "〔脚注1〕此处为合成读数。"
+              ]
+              static func main() throws {
+                  guard CommandLine.arguments.count == 2 else { throw CheckFailure.mismatch }
+                  let directory = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
+                  var repeated = expected
+                  repeated[1] += "〔脚注1〕"
+                  var unicode = expected
+                  unicode[9] += " \u{00E9} e\u{0301} &lt; <"
+                  for (name,want) in [("original.docx",expected),("repeat.docx",repeated),("unicode.docx",unicode)] {
+                      let input = try Data(contentsOf: directory.appendingPathComponent(name))
+                      let book = try ImportedBook.openSnapshot(input, named: URL(fileURLWithPath: "/synthetic-only.docx"))
+                      try require(book.paragraphs.count == want.count && book.wordHeadings == [0:1,2:2])
+                      for (a,b) in zip(book.paragraphs,want) { try require(a.utf8.elementsEqual(b.utf8)) }
+                  }
+                  for name in ["mismatch.docx","duplicate.docx","negative.docx","merged.docx"] {
+                      let input = try Data(contentsOf: directory.appendingPathComponent(name))
+                      do {
+                          _ = try ImportedBook.openSnapshot(input, named: URL(fileURLWithPath: "/synthetic-only.docx"))
+                          throw CheckFailure.mismatch
+                      } catch ImportedBook.Failure.invalid {}
+                  }
+                  print("DOCX_STOCK_XML_REFERENCE_ONLY_OK 7")
+              }
+          }
+          FIXTURE
+          test "$(git hash-object resolver/fixture/DOCXStockXMLChecks.swift)" = 86cc64c848d8b9c678591a0aec934e7761541eea
+          (cd resolver/fixture; sha256sum ImportedBook.swift DOCXStockXMLChecks.swift *.docx >sha256sums)
+          test "$(find resolver/fixture -maxdepth 1 -type f | wc -l)" = 10
+          printf 'DOCX_STOCK_XML stage=STOCK_PREP result=PASS stock_unchanged=YES fixture_cases=7\n'
+          stage=IMAGE
+          image=docker.io/library/swift@sha256:dea1cda968f50709f8a40d68efc84248c2402a12ec03bf2b0ca76cbafc939a39
+          timeout 160s docker pull -q "$image" >image.log 2>&1
+          stage=ISOLATED
+          timeout 270s docker run --rm -i --pull=never --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges --user "$(id -u):$(id -g)" \
+            --tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777,size=512m \
+            --mount "type=bind,src=$PWD/resolver,dst=/inputs,readonly" --workdir /inputs \
+            -e HOME=/tmp -e CLANG_MODULE_CACHE_PATH=/tmp/module-cache "$image" /bin/bash -se <<'SWIFT'
+          set -euo pipefail
+          stage=VERSION
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DOCX_STOCK_XML stage=%s result=FAIL\n" "$stage"; fi; exit "$rc"' EXIT
+          test "$(uname -m)" = x86_64
+          swiftc --version > /tmp/toolchain
+          grep -Eq 'Swift version 6\.4\.3([[:space:]]|$)' /tmp/toolchain
+          grep -Eq '^Target: x86_64-.*linux' /tmp/toolchain
+          printf 'DOCX_STOCK_XML stage=VERSION swift=6.4.3 platform=linux-x86_64 result=PASS\n'
+          mkdir -m 700 /tmp/epub-modules /tmp/module-cache
+          test -r /usr/include/zlib.h
+          # Fixed first-error vocabulary only. Do not emit stderr or paths.
+          diagnostics() {
+            known=""
+            for source in /inputs/zip-src/*.swift /inputs/fixture/*.swift; do
+              test -f "$source"
+              name=${source##*/}
+              known="$known $name"
+            done
+            LC_ALL=C awk -v known="$known" '
+            BEGIN { split(known, names, / +/); for (k in names) if (names[k]!="") allowed[names[k]]=1 }
+            match($0,/[A-Za-z0-9_+.-]+\.swift:[0-9]+(:[0-9]+)?: error:/) {
+              start=RSTART; width=RLENGTH
+              loc=substr($0,start,width); sub(/: error:$/,"",loc)
+              split(loc, bits,":")
+              if (!(bits[1] in allowed) || length(bits[2])>6 || length(bits[3])>6) next
+              msg=substr($0,start+width)
+              category="OTHER"
+              if (msg ~ /value of optional type.*must be unwrapped/) category="OPTIONAL_UNWRAP"
+              else if (msg ~ /cannot convert value of type|cannot convert return expression/) category="TYPE_CONVERSION"
+              else if (msg ~ /cannot find.*in scope|has no member/) category="MISSING_SYMBOL"
+              else if (msg ~ /no such module|could not build.*module/) category="MODULE"
+              else if (msg ~ /actor-isolated|actor isolation|main actor/) category="ACTOR"
+              else if (msg ~ /ambiguous use/) category="AMBIGUOUS"
+              else if (msg ~ /extra argument|missing argument|incorrect argument label/) category="ARGUMENT"
+              key=loc " " category
+              if (!(key in seen) && printed<12) {
+                seen[key]=1; printed++
+                printf "DOCX_STOCK_XML location=%s category=%s\n",loc,category
+              }
+            }
+            END { if (printed==0) print "DOCX_STOCK_XML location=NONE category=UNCLASSIFIED" }
+            ' "$1"
+            LC_ALL=C awk '/error:/ {
+              msg=substr($0,index($0,"error:")+6)
+              vocabulary="a an and are as at be been before both but by can cannot command compile compiler compiling contains could definition did directory does duplicate emit empty end error executable exists expected explicit external failed failure file files find flag flags for found frontend from function has have illegal import in included includes incompatible input inputs invalid is it library libraries link linker linking location main map missing module modules multiple must name names no non not of only open option options or output outputs parse path private read requires reserved same search should source specified static supported swift target the this to too type unable undefined unexpected unknown unsupported used valid value version was were while with without write written identifier character characters twice once different executable modulemap process permission denied operation permitted argument arguments line number numbers syntax object objects symbol symbols reference references malformed available unavailable dependencies dependency language mode build building generated intermediate declare declaration top level top-level attribute actor isolation declarations package manifest visibility extension provided located given using format fatal redefinition"
+              split(vocabulary, allowed, / +/); for (k in allowed) safe[allowed[k]]=1
+              n=split(msg, words, /[[:space:]]+/); line=""; previous=""
+              for (i=1; i<=n && i<=80; i++) {
+                token=words[i]; if (token=="") continue
+                sub(/[.,:]$/,"",token)
+                nextToken=(token in safe ? token : "[redacted]")
+                if (nextToken=="[redacted]" && previous==nextToken) continue
+                needed=(line=="" ? nextToken : line " " nextToken)
+                if (length(needed)>160) break
+                line=needed; previous=nextToken
+              }
+              if (line=="") line="[redacted]"
+              printf "DOCX_STOCK_XML error_vocab=%s\n",line
+              printed=1; exit
+            }
+            END { if (!printed) print "DOCX_STOCK_XML error_vocab=NONE" }' "$1"
+          }
+          stage=ZIP_MODULE
+          rc=0
+          timeout 110s swiftc -swift-version 5 -module-cache-path /tmp/module-cache -parse-as-library -module-name ZIPFoundation -I /inputs/cz -Xcc -D_GNU_SOURCE=1 -emit-library -emit-module -emit-module-path /tmp/epub-modules/ZIPFoundation.swiftmodule /inputs/zip-src/*.swift -o /tmp/epub-modules/libZIPFoundation.so > /tmp/zip.log 2>&1 || rc=$?
+          if [ "$rc" -ne 0 ]; then diagnostics /tmp/zip.log; printf 'DOCX_STOCK_XML compiler_exit=%s\n' "$rc"; exit "$rc"; fi
+          test -s /tmp/epub-modules/libZIPFoundation.so
+          test -s /tmp/epub-modules/ZIPFoundation.swiftmodule
+          printf 'DOCX_STOCK_XML stage=ZIP_MODULE result=PASS\n'
+          stage=SHA_BEFORE
+          (cd /inputs/fixture; sha256sum -c sha256sums) >/tmp/sha-before.log 2>&1
+          printf 'DOCX_STOCK_XML stage=SHA_BEFORE result=PASS files=9\n'
+          stage=FULL_PARSER
+          rc=0
+          timeout 110s swiftc -swift-version 5 -parse-as-library -module-cache-path /tmp/module-cache -I /tmp/epub-modules -I /inputs/cz -Xcc -D_GNU_SOURCE=1 -L /tmp/epub-modules -lZIPFoundation -lz /inputs/fixture/ImportedBook.swift /inputs/fixture/DOCXStockXMLChecks.swift -o /tmp/epub-check >/tmp/compile.log 2>&1 || rc=$?
+          if [ "$rc" -ne 0 ]; then diagnostics /tmp/compile.log; printf 'DOCX_STOCK_XML compiler_exit=%s\n' "$rc"; exit "$rc"; fi
+          printf 'DOCX_STOCK_XML stage=FULL_PARSER result=PASS\n'
+          stage=FIXTURE
+          rc=0
+          LD_LIBRARY_PATH=/tmp/epub-modules timeout 25s /tmp/epub-check /inputs/fixture >/tmp/output.log 2>/tmp/fixture.err || rc=$?
+          if [ "$rc" -ne 0 ]; then printf 'DOCX_STOCK_XML fixture_exit=%s\n' "$rc"; exit "$rc"; fi
+          test ! -s /tmp/fixture.err
+          printf 'DOCX_STOCK_XML_REFERENCE_ONLY_OK 7\n' | cmp -s - /tmp/output.log
+          printf 'DOCX_STOCK_XML_REFERENCE_ONLY_OK 7\n'
+          stage=SHA_AFTER
+          (cd /inputs/fixture; sha256sum -c sha256sums) >/tmp/sha-after.log 2>&1
+          printf 'DOCX_STOCK_XML stage=SHA_AFTER result=PASS files=9 scope=ACTUAL_STOCK_SYNTHETIC_DOCX_XML_ONLY APPLE_NOT_RUN\n'
+          SWIFT
