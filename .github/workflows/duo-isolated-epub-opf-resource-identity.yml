@@ -1,0 +1,126 @@
+name: Duo isolated EPUB OPF resource identity
+on:
+  push:
+    branches: [codex/duo-epub-opf-resource-identity-independent]
+    paths: [.github/workflows/duo-isolated-epub-opf-resource-identity.yml]
+permissions: {}
+concurrency:
+  group: duo-isolated-epub-opf-resource-identity
+  cancel-in-progress: false
+jobs:
+  checks:
+    if: >-
+      github.repository == 'jinzhx2026/duo-cloud-ci' && github.event.repository.private == false &&
+      github.ref == 'refs/heads/codex/duo-epub-opf-resource-identity-independent' && github.run_attempt == '1' &&
+      github.event.created == false && github.event.deleted == false && github.event.forced == false &&
+      github.event.before == '0c8ad985889edfef7a5e9fbc36c5da8a1d6c9c2d' && github.event.head_commit.message == 'Run isolated EPUB OPF resource identity'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Compile exact reconstructed OPF class and resource fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          unset GH_TOKEN GITHUB_TOKEN || :
+          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+          t=$(mktemp -d)
+          stage=FETCH
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "EPUB_RESOURCE stage=%s result=FAIL\n" "$stage"; fi; rm -rf -- "$t"; exit "$rc"' EXIT
+          cd "$t"
+          test "$(uname -m)" = x86_64
+          git init -q source
+          timeout 95s git -C source -c credential.helper= fetch -q --no-tags --depth=1 https://github.com/jinzhx2026/duo-reader.git 748d3f0cff02b76acf5f1b7e16bc460be3bae278 >fetch.log 2>&1
+          mkdir fixtures
+          stage=PIN
+          timeout 20s python3 -I -B - >pin.log 2>&1 <<'PY'
+          from pathlib import Path
+          import hashlib, subprocess
+          commit='748d3f0cff02b76acf5f1b7e16bc460be3bae278'
+          def git(*a):
+              return subprocess.check_output(['git','--no-replace-objects','-C','source',*a])
+          assert git('rev-parse',commit+'^{commit}').decode().strip()==commit
+          assert git('rev-parse',commit+'^{tree}').decode().strip()=='27f2874c2298f25f777443747debb75bdcd70280'
+          def blob(b):
+              return hashlib.sha1(b'blob '+str(len(b)).encode()+b'\0'+b).hexdigest()
+          def get(q,h):
+              spec=commit+':'+q
+              assert git('rev-parse',spec).decode().strip()==h
+              assert git('cat-file','-t',h).strip()==b'blob'
+              b=git('show',spec)
+              assert len(b)<=65536 and blob(b)==h
+              return b
+          import json
+          prior=[
+              ('ci/epub-opf-duplicate-manifest-draft/recipe.json','86c76dfa60c10f613d34aacdd92cbc72dfa65caa','e757f01a711ec3d12bb3e1ad4411a9ee1a22af7d','a1c92d4b075dc7b58221dcfe29f1dc013ccdeeba',3),
+              ('ci/epub-opf-explicit-identity-mode-draft/recipe.json','6426509ad4ce2c86391ab35d0e3bdfdde0160948','a1c92d4b075dc7b58221dcfe29f1dc013ccdeeba','4575c9db73212d0e1803123df1840e5ecf9b95f5',3),
+              ('ci/d04-strict-epub-admission-draft/recipe.json','e286447df4e91bb3108f31e01553e77f585a78fb','4575c9db73212d0e1803123df1840e5ecf9b95f5','d507359309a1380a74a2ac244c5ed5dab5062a0d',2),
+              ('ci/epub-opf-exact-idref-draft/recipe.json','04b378294911c47276614f93731d98946a73e330','d507359309a1380a74a2ac244c5ed5dab5062a0d','5c7fd86a8a79ae312f772be54583d1ff2d08dd86',2),
+              ('ci/epub-opf-whole-reference-draft/recipe.json','32e50ed75429989c6de1da991573ea1d3b107686','5c7fd86a8a79ae312f772be54583d1ff2d08dd86','64d87d83f3f425c31f1d69941410f0f33d63c2cc',4),
+          ]
+          b=get('DuoReader/ImportedBook.swift','e757f01a711ec3d12bb3e1ad4411a9ee1a22af7d')
+          for q,h,before,after,n in prior:
+              r=json.loads(get(q,h))
+              assert r.get('input_sha',r.get('input'))==before and r.get('output_sha',r.get('output'))==after
+              assert blob(b)==before and len(r['edits'])==n
+              old=b
+              for edit in r['edits']:
+                  a,z=edit['before'].encode(),edit['after'].encode()
+                  assert b.count(a)==1
+                  b=b.replace(a,z,1)
+              assert blob(b)==after
+              inv=b
+              for edit in reversed(r['edits']):
+                  a,z=edit['before'].encode(),edit['after'].encode()
+                  assert inv.count(z)==1
+                  inv=inv.replace(z,a,1)
+              assert inv==old
+          a=b'private final class BookXML: NSObject, XMLParserDelegate {\n'
+          z=b'// DOCX subset: bounded, non-spanned classic ZIP.'
+          assert b.count(a)==1 and b.count(z)==1 and b.index(a)<b.index(z)
+          raw=b[b.index(a):b.index(z)]
+          assert blob(raw)=='cae619b45eee70271ce57c0d463d11455818b75e'
+          generated=b'import Foundation\n#if os(Linux)\nimport FoundationXML\n#endif\n\n'+raw.replace(a,b'final class CandidateBookXML: NSObject, XMLParserDelegate {\n',1)
+          assert blob(generated)=='7cc59648489ff37636eb66312bea3893fd50ede7'
+          fixture=get('ci/epub-opf-resource-identity-boundary-draft/OPFResourceIdentityChecks.swift','c6ca6b26903ec4aec816877d742efb1412531c1e')
+          sums=[]
+          for name,v in [('CandidateBookXML.swift',generated),('OPFResourceIdentityChecks.swift',fixture)]:
+              (Path('fixtures')/name).write_bytes(v)
+              sums.append(hashlib.sha256(v).hexdigest()+'  '+name+'\n')
+          (Path('fixtures')/'sha256sums').write_text(''.join(sums),encoding='ascii')
+          assert len(list(Path('fixtures').iterdir()))==3
+          PY
+          printf 'EPUB_RESOURCE stage=PIN result=PASS compile_units=2 pinned_inputs=7 edits=14 inverse=exact\n'
+          stage=IMAGE
+          image=docker.io/library/swift@sha256:dea1cda968f50709f8a40d68efc84248c2402a12ec03bf2b0ca76cbafc939a39
+          timeout 160s docker pull -q "$image" >image.log 2>&1
+          stage=ISOLATED
+          timeout 145s docker run --rm -i --pull=never --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges --user "$(id -u):$(id -g)" \
+            --tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777,size=512m \
+            --mount "type=bind,src=$PWD/fixtures,dst=/fixtures,readonly" --workdir /fixtures \
+            -e HOME=/tmp -e CLANG_MODULE_CACHE_PATH=/tmp/module-cache "$image" /bin/bash -se <<'SWIFT'
+          set -euo pipefail
+          stage=VERSION
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "EPUB_RESOURCE inner_stage=%s result=FAIL\n" "$stage"; fi; exit "$rc"' EXIT
+          test "$(uname -m)" = x86_64
+          timeout 10s swiftc --version >/tmp/toolchain 2>&1
+          grep -Eq 'Swift version 6\.4\.3([[:space:]]|$)' /tmp/toolchain
+          grep -Eq '^Target: x86_64-.*linux' /tmp/toolchain
+          printf 'EPUB_RESOURCE stage=VERSION swift=6.4.3 platform=linux-x86_64 result=PASS\n'
+          stage=SHA_BEFORE
+          sha256sum -c sha256sums >/tmp/sha-before.log 2>&1
+          printf 'EPUB_RESOURCE stage=SHA_BEFORE result=PASS compile_units=2\n'
+          stage=COMPILE
+          timeout 95s swiftc -swift-version 5 -parse-as-library -module-cache-path /tmp/module-cache CandidateBookXML.swift OPFResourceIdentityChecks.swift -o /tmp/check >/tmp/compile.log 2>&1
+          printf 'EPUB_RESOURCE stage=COMPILE result=PASS\n'
+          stage=FIXTURE
+          ulimit -f 64
+          timeout 20s /tmp/check >/tmp/output.log 2>/tmp/fixture.err
+          test ! -s /tmp/fixture.err
+          printf 'OPF_RESOURCE_IDENTITY_PRIOR_SCOPE_ONLY_OK\n' | cmp -s - /tmp/output.log
+          printf 'OPF_RESOURCE_IDENTITY_PRIOR_SCOPE_ONLY_OK\n'
+          stage=SHA_AFTER
+          sha256sum -c sha256sums >/tmp/sha-after.log 2>&1
+          printf 'EPUB_RESOURCE stage=SHA_AFTER result=PASS compile_units=2 scope=PURE_PARSER_SYNTHETIC_ONLY APPLE_NOT_RUN\n'
+          SWIFT
