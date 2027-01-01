@@ -1,0 +1,223 @@
+name: Duo isolated BM1 stock shelf ribbon state
+on:
+  push:
+    branches: [codex/duo-bm1-ribbon-independent]
+    paths: [.github/workflows/duo-isolated-bm1-shelf-ribbon-state.yml]
+permissions: {}
+concurrency:
+  group: duo-isolated-bm1-shelf-ribbon-state
+  cancel-in-progress: false
+jobs:
+  bm1:
+    if: >-
+      github.repository == 'jinzhx2026/duo-cloud-ci' && github.event.repository.private == false &&
+      github.ref == 'refs/heads/codex/duo-bm1-ribbon-independent' && github.run_attempt == '1' &&
+      github.event.created == false && github.event.deleted == false && github.event.forced == false &&
+      github.event.before == '0c8ad985889edfef7a5e9fbc36c5da8a1d6c9c2d' && github.event.head_commit.message == 'Run isolated BM1 stock shelf ribbon state fixture'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Compile exact stock Foundation shelf ribbon and synthetic readback fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          unset GH_TOKEN GITHUB_TOKEN || :
+          t=$(mktemp -d)
+          stage=PIN
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_BM1 stage=%s result=FAIL\n" "$stage"; fi; rm -rf -- "$t"; exit "$rc"' EXIT
+          cd "$t"
+          test "$(uname -m)" = x86_64
+          mkdir fixtures
+          base=https://raw.githubusercontent.com/jinzhx2026/duo-reader/1cede001a6f0767e31b81f4980e47b206ff31c60
+          verify() {
+            local name=$1 size=$2 digest=$3 blob=$4
+            test "$(wc -c < "fixtures/$name")" = "$size"
+            printf '%s  %s\n' "$digest" "fixtures/$name" | sha256sum --check --status
+            test "$(git hash-object "fixtures/$name")" = "$blob"
+          }
+          fetch() {
+            local path=$1 size=$2 digest=$3 blob=$4
+            local name=${path##*/}
+            curl --fail --silent --show-error --proto '=https' --tlsv1.2 --max-time 25 "$base/$path" --output "fixtures/$name"
+            verify "$name" "$size" "$digest" "$blob"
+          }
+          fetch DuoReader/ReadingRecord.swift 12067 40c79d5555da9e434909d1d8bac2b9c154ac77b8a302c0487e07d2e133402061 fd912b6e91bb853492c786a1d42407eb2593cd69
+          fetch DuoReader/ReaderLayout.swift 7874 bbbb19ece7feccdeda32f6e30ef46f73dc7691626114ea06693daf724d857e54 4672ad29ff316274d0978520928bb2db875239a4
+          fetch DuoReader/ReadingWindow.swift 5732 283af67148adc1935d3647b3dd2e8d05cf2cd2c711884a03e42c03f7d421a462 df8464470469fd4fa812c326450d657ce5c6f25c
+          base64 --decode > fixtures/main.swift <<'FIXTURE'
+          aW1wb3J0IEZvdW5kYXRpb24KCi8vIEJNMTogc3RvY2sgYnVuZGxlZC1ib29rIHNoZWxmIHJpYmJv
+          biBzdGF0ZSwgc291cmNlIGFuY2hvciwgYW5kIGlzb2xhdGVkIHNhbWUtcHJvY2VzcyByZWFkYmFj
+          ay4KLy8gVGhpcyBuZXZlciByZW5kZXJzIHRoZSBwaHlzaWNhbCByaWJib24gb3IgdGVzdHMgYW4g
+          QXBwbGUgYXBwL3RydWUgY29sZCBsYXVuY2guCnN0cnVjdCBDaGVja3MgewogICAgdmFyIGNvdW50
+          ID0gMAogICAgbXV0YXRpbmcgZnVuYyBleHBlY3QoXyBvazogQGF1dG9jbG9zdXJlICgpIC0+IEJv
+          b2wsIF8gbmFtZTogU3RyaW5nKSB7CiAgICAgICAgcHJlY29uZGl0aW9uKG9rKCksICJCTTEgRkFJ
+          TCAiICsgbmFtZSkKICAgICAgICBjb3VudCArPSAxCiAgICAgICAgcHJpbnQoIkJNMSBQQVNTICIg
+          KyBuYW1lKQogICAgfQp9CmxldCBhS2V5ID0gInJlYWRlci5zYW1wbGUuc3ludGhldGljLWJtMS1h
+          IgpsZXQgYktleSA9ICJyZWFkZXIuc2FtcGxlLnN5bnRoZXRpYy1ibTEtYiIKbGV0IHBpbiA9IFBh
+          c3NhZ2VMb2NhdGlvbihlZGl0aW9uOiBhS2V5LCBjaGFwdGVyOiAiY29udGludW91cyIsIHJldmlz
+          aW9uOiAiMSIsCiAgICAgICAgICAgICAgICAgICAgICAgICAgdGV4dDogIuWQiOaIkOS5puetvuWO
+          n+aWh+eUsuS5meS4mSIsIHNlbGVjdGlvbjogTlNSYW5nZShsb2NhdGlvbjogMCwgbGVuZ3RoOiAy
+          KSkhCmZ1bmMgY2xvc2UoXyByOiBSZWFkaW5nUmVjb3JkLCBfIGNvdW50OiBJbnQsIF8gbWFyazog
+          UmVhZGluZ1JlY29yZC5TaGVsZk1hcmssIF8gZXhwZWN0ZWQ6IEZsb2F0KSAtPiBCb29sIHsKICAg
+          IGxldCB2YWx1ZSA9IHIuc2hlbGZCb29rbWFyayhjb3VudDogY291bnQpCiAgICByZXR1cm4gdmFs
+          dWUubWFyayA9PSBtYXJrICYmIGFicyh2YWx1ZS5wb3NpdGlvbiAtIGV4cGVjdGVkKSA8IDAuMDAw
+          MDAxCn0KLy8gRXhwZWN0ZWQgcG9zaXRpb25zIGFyZSBpbmRlcGVuZGVudCBhcml0aG1ldGljIG9u
+          IHNlbGVjdGVkIG9yaWdpbmFsIHBhZ2UsIG5vdCByZW5kZXJlZCBzcHJlYWQgYmFzZSBvciBwaW5u
+          ZWQgcGFnZXMuCmZ1bmMgZXhwZWN0ZWQoXyBwYWdlOiBJbnQsIF8gY291bnQ6IEludCkgLT4gRmxv
+          YXQgewogICAgY291bnQgPT0gMSA/IDAgOiBGbG9hdChEb3VibGUoY291bnQgLSAxIC0gMiAqIHBh
+          Z2UpIC8gRG91YmxlKGNvdW50IC0gMSkpCn0KZnVuYyBub3RlKF8gdGV4dDogU3RyaW5nLCBpbXBv
+          cnRhbnQ6IEJvb2wpIC0+IFJlYWRpbmdBbm5vdGF0aW9uIHsKICAgIFJlYWRpbmdBbm5vdGF0aW9u
+          KHRleHQ6IHRleHQsIGltcG9ydGFudDogaW1wb3J0YW50LCBxdW90ZTogIuWQiOaIkOWOn+WPpSIs
+          IHN1YmplY3Q6IG5pbCkKfQp2YXIgc3VpdGUgPSBDaGVja3MoKQp2YXIgYSA9IFJlYWRpbmdSZWNv
+          cmQoKQpzdWl0ZS5leHBlY3QoYS5zaGVsZk1hcmsgPT0gLnVub3BlbmVkICYmIGEuc2hlbGZCb29r
+          bWFyayhjb3VudDogMTIpID09IC51bm9wZW5lZCwgImZyZXNoLXVub3BlbmVkLWNlbnRlciIpCmEu
+          dmlzaXQoUmVhZGluZ1dpbmRvdyhjb3VudDogMTIsIHNwcmVhZDogZmFsc2UsIGFuY2hvcjogMCkp
+          CnN1aXRlLmV4cGVjdChjbG9zZShhLDEyLC52aXNpdGVkLDEpICYmIGEuc2VlbiA9PSBbMF0sICJm
+          aXJzdC1jb21taXQtZnJvbnQtcmliYm9uIikKYS5wYWdlID0gOAphLnZpc2l0KFJlYWRpbmdXaW5k
+          b3coY291bnQ6IDEyLCBzcHJlYWQ6IGZhbHNlLCBhbmNob3I6IDgpKQpzdWl0ZS5leHBlY3QoY2xv
+          c2UoYSwxMiwudmlzaXRlZCxleHBlY3RlZCg4LDEyKSksICJyaWJib24tZm9sbG93cy1jdXJyZW50
+          LXBhZ2UiKQphLnBhZ2UgPSAyCmEudG9nZ2xlQm9va21hcmsoKQphLnBhZ2UgPSA4CnN1aXRlLmV4
+          cGVjdChhLmJvb2ttYXJrcyA9PSBbMl0gJiYgY2xvc2UoYSwxMiwudmlzaXRlZCxleHBlY3RlZCg4
+          LDEyKSksICJvbGQtcGFnZS1waW4tbm90LXJpYmJvbi1wb3NpdGlvbiIpCmEuYWRkUGFzc2FnZShw
+          aW4pCnN1aXRlLmV4cGVjdChhLnBhc3NhZ2VCb29rbWFya3MgPT0gW3Bpbl0gJiYgY2xvc2UoYSwx
+          MiwudmlzaXRlZCxleHBlY3RlZCg4LDEyKSksICJpbmRlcGVuZGVudC1wYXNzYWdlLXBpbi1ub3Qt
+          cmliYm9uLXBvc2l0aW9uIikKYS5hbm5vdGF0ZSgyLG5vdGUoIuWQiOaIkOaZrumAmueslOiusCIs
+          aW1wb3J0YW50OmZhbHNlKSkKc3VpdGUuZXhwZWN0KGNsb3NlKGEsMTIsLmFubm90YXRlZCxleHBl
+          Y3RlZCg4LDEyKSksICJvcmRpbmFyeS1ub3RlLXN0eWxlLW5vdC1wb3NpdGlvbiIpCmEuYW5ub3Rh
+          dGUoMTEsbm90ZSgi5ZCI5oiQ6YeN54K556yU6K6wIixpbXBvcnRhbnQ6dHJ1ZSkpCnN1aXRlLmV4
+          cGVjdChjbG9zZShhLDEyLC5zdGFycmVkLGV4cGVjdGVkKDgsMTIpKSAmJiBhLmltcG9ydGFudE5v
+          dGVzID09IFsxMV0sICJzdGFycmVkLXN0eWxlLW5vdC1jdXJyZW50LXBhZ2UiKQphLmFubm90YXRl
+          KDExLG5vdGUoIiIsaW1wb3J0YW50OmZhbHNlKSkKc3VpdGUuZXhwZWN0KGNsb3NlKGEsMTIsLmFu
+          bm90YXRlZCxleHBlY3RlZCg4LDEyKSkgJiYgYS5ub3Rlcy5rZXlzLnNvcnRlZCgpID09IFsyXSwg
+          InJlbW92ZS1zdGFyLWRvd25ncmFkZS10by1vcmRpbmFyeSIpCmEuYW5ub3RhdGUoMixub3RlKCIi
+          LGltcG9ydGFudDpmYWxzZSkpCnN1aXRlLmV4cGVjdChhLm5vdGVzLmlzRW1wdHkgJiYgY2xvc2Uo
+          YSwxMiwudmlzaXRlZCxleHBlY3RlZCg4LDEyKSksICJyZW1vdmUtYWxsLW5vdGVzLXN0aWxsLXZp
+          c2l0ZWQiKQphLnJlbW92ZVBhc3NhZ2UocGluKQphLnBhZ2UgPSAyCmEudG9nZ2xlQm9va21hcmso
+          KQphLnBhZ2UgPSA4CnN1aXRlLmV4cGVjdChhLmJvb2ttYXJrcy5pc0VtcHR5ICYmIGEucGFzc2Fn
+          ZUJvb2ttYXJrcy5pc0VtcHR5ICYmIGNsb3NlKGEsMTIsLnZpc2l0ZWQsZXhwZWN0ZWQoOCwxMikp
+          LCAicmVtb3ZlLXBpbnMtbm8tbG9zcy1vZi1yZWFkaW5nLXJpYmJvbiIpCmEucGFnZSA9IDExCmEu
+          dmlzaXQoUmVhZGluZ1dpbmRvdyhjb3VudDogMTIsIHNwcmVhZDogdHJ1ZSwgYW5jaG9yOiAxMSkp
+          CnN1aXRlLmV4cGVjdChhLnNlZW4uaXNTdXBlcnNldChvZjogWzEwLDExXSkgJiYgY2xvc2UoYSwx
+          MiwudmlzaXRlZCwtMSksICJsYXN0LXJpZ2h0LWxlYWYtYmFjay1yaWJib24iKQphLnBhZ2UgPSAx
+          MAphLnZpc2l0KFJlYWRpbmdXaW5kb3coY291bnQ6IDEyLCBzcHJlYWQ6IHRydWUsIGFuY2hvcjog
+          MTApKQpzdWl0ZS5leHBlY3QoY2xvc2UoYSwxMiwudmlzaXRlZCxleHBlY3RlZCgxMCwxMikpICYm
+          IGEuc2hlbGZCb29rbWFyayhjb3VudDoxMikucG9zaXRpb24gPiAtMSwgInNhbWUtc3ByZWFkLXR3
+          by1kaXN0aW5jdC1hbmNob3JzIikKYS5wYWdlID0gMAphLnZpc2l0KFJlYWRpbmdXaW5kb3coY291
+          bnQ6IDEyLCBzcHJlYWQ6IGZhbHNlLCBhbmNob3I6IDApKQpzdWl0ZS5leHBlY3QoY2xvc2UoYSwx
+          MiwudmlzaXRlZCwxKSwgInJldHVybi1jdXJyZW50LWZpcnN0LXBhZ2UtZnJvbnQiKQp2YXIgb25s
+          eVBpbiA9IFJlYWRpbmdSZWNvcmQocGFnZTogOCkKb25seVBpbi5hZGRQYXNzYWdlKHBpbikKc3Vp
+          dGUuZXhwZWN0KG9ubHlQaW4uc2Vlbi5pc0VtcHR5ICYmIG9ubHlQaW4uYm9va21hcmtzLmlzRW1w
+          dHkgJiYgY2xvc2Uob25seVBpbiwxMiwudmlzaXRlZCxleHBlY3RlZCg4LDEyKSksICJwYXNzYWdl
+          LXBpbi1vbmx5LXZpc2l0ZWQtc3R5bGUiKQpvbmx5UGluLnJlbW92ZVBhc3NhZ2UocGluKQpzdWl0
+          ZS5leHBlY3Qob25seVBpbi5zaGVsZkJvb2ttYXJrKGNvdW50OjEyKSA9PSAudW5vcGVuZWQsICJy
+          ZW1vdmUtb25seS1wYXNzYWdlLXBpbi11bm9wZW5lZCIpCnZhciBvbmx5UGFnZVBpbiA9IFJlYWRp
+          bmdSZWNvcmQocGFnZTogMikKb25seVBhZ2VQaW4udG9nZ2xlQm9va21hcmsoKQpvbmx5UGFnZVBp
+          bi5wYWdlID0gOApzdWl0ZS5leHBlY3Qob25seVBhZ2VQaW4uc2Vlbi5pc0VtcHR5ICYmIGNsb3Nl
+          KG9ubHlQYWdlUGluLDEyLC52aXNpdGVkLGV4cGVjdGVkKDgsMTIpKSwgInBhZ2UtcGluLW9ubHkt
+          c3R5bGUtY3VycmVudC1wb3NpdGlvbiIpCnZhciBvbmx5Tm90ZSA9IFJlYWRpbmdSZWNvcmQocGFn
+          ZTogOCkKb25seU5vdGUuYW5ub3RhdGUoMixub3RlKCLlkIjmiJDmma7pgJoiLGltcG9ydGFudDpm
+          YWxzZSkpCm9ubHlOb3RlLmFubm90YXRlKDExLG5vdGUoIiIsaW1wb3J0YW50OnRydWUpKQpzdWl0
+          ZS5leHBlY3Qob25seU5vdGUuc2Vlbi5pc0VtcHR5ICYmIGNsb3NlKG9ubHlOb3RlLDEyLC5zdGFy
+          cmVkLGV4cGVjdGVkKDgsMTIpKSwgInN0YXItd2l0aG91dC1ub3RlLXRleHQtcmV0YWlucy1zdHls
+          ZSIpCm9ubHlOb3RlLmFubm90YXRlKDExLG5vdGUoIiIsaW1wb3J0YW50OmZhbHNlKSkKb25seU5v
+          dGUuYW5ub3RhdGUoMixub3RlKCIiLGltcG9ydGFudDpmYWxzZSkpCnN1aXRlLmV4cGVjdChvbmx5
+          Tm90ZS5zaGVsZkJvb2ttYXJrKGNvdW50OjEyKSA9PSAudW5vcGVuZWQsICJvbmx5LW5vdGVzLXJl
+          bW92ZWQtdW5vcGVuZWQiKQpzdWl0ZS5leHBlY3QoYS5zaGVsZkJvb2ttYXJrKGNvdW50OjApID09
+          IC51bm9wZW5lZCAmJiBjbG9zZShhLDEsLnZpc2l0ZWQsMCksICJ6ZXJvLWFuZC1vbmUtcGFnZS1m
+          YWlsLXNhZmUiKQp2YXIgbW9ub3RvbmljID0gdHJ1ZQpmb3IgY291bnQgaW4gMi4uLjE2IHsKICAg
+          IHZhciBwcmV2aW91czogRmxvYXQgPSAyCiAgICBmb3IgcCBpbiAwLi48Y291bnQgewogICAgICAg
+          IHZhciByID0gUmVhZGluZ1JlY29yZChwYWdlOnApCiAgICAgICAgci52aXNpdChSZWFkaW5nV2lu
+          ZG93KGNvdW50OiBjb3VudCwgc3ByZWFkOiBmYWxzZSwgYW5jaG9yOiBwKSkKICAgICAgICBsZXQg
+          YmVmb3JlID0gcgogICAgICAgIGxldCB2YWx1ZSA9IHIuc2hlbGZCb29rbWFyayhjb3VudDogY291
+          bnQpCiAgICAgICAgbW9ub3RvbmljID0gbW9ub3RvbmljICYmIGNsb3NlKHIsY291bnQsLnZpc2l0
+          ZWQsZXhwZWN0ZWQocCxjb3VudCkpICYmCiAgICAgICAgICAgIHZhbHVlLnBvc2l0aW9uIDwgcHJl
+          dmlvdXMgJiYgdmFsdWUucG9zaXRpb24gPj0gLTEgJiYgdmFsdWUucG9zaXRpb24gPD0gMSAmJiBy
+          ID09IGJlZm9yZQogICAgICAgIHByZXZpb3VzID0gdmFsdWUucG9zaXRpb24KICAgIH0KfQpzdWl0
+          ZS5leHBlY3QobW9ub3RvbmljLCAic2VsZWN0ZWQtcGFnZS1wb3NpdGlvbi1tb25vdG9uaWMtYW5k
+          LXJlYWQtb25seSIpCgovLyBBY3R1YWwgc3RvY2sgcGVyc2lzdGVuY2UsIGJ1dCBvbmUgaXNvbGF0
+          ZWQgTGludXggcHJvY2VzcyB3aXRoIHN5bnRoZXRpYyByZWNvcmRzIG9ubHkuCmxldCBzdWl0ZU5h
+          bWUgPSAiZHVvLmJtMS4iICsgVVVJRCgpLnV1aWRTdHJpbmcKbGV0IGRlZmF1bHRzID0gVXNlckRl
+          ZmF1bHRzKHN1aXRlTmFtZTogc3VpdGVOYW1lKSEKZGVmYXVsdHMucmVtb3ZlUGVyc2lzdGVudERv
+          bWFpbihmb3JOYW1lOiBzdWl0ZU5hbWUpCnZhciBzYXZlZEEgPSBSZWFkaW5nUmVjb3JkKHBhZ2U6
+          IDIpCnNhdmVkQS52aXNpdChSZWFkaW5nV2luZG93KGNvdW50OiAxMiwgc3ByZWFkOiBmYWxzZSwg
+          YW5jaG9yOiAyKSkKc2F2ZWRBLnRvZ2dsZUJvb2ttYXJrKCkKc2F2ZWRBLmFubm90YXRlKDIsbm90
+          ZSgi5ZCI5oiQ5LuN5pyJ5pWI55qE5pmu6YCa56yU6K6wIixpbXBvcnRhbnQ6ZmFsc2UpKQpzYXZl
+          ZEEuYWRkUGFzc2FnZShwaW4pCnNhdmVkQS5wYWdlID0gMTEKc2F2ZWRBLnZpc2l0KFJlYWRpbmdX
+          aW5kb3coY291bnQ6IDEyLCBzcHJlYWQ6IHRydWUsIGFuY2hvcjogMTEpKQpzYXZlZEEudG9nZ2xl
+          Qm9va21hcmsoKQpzYXZlZEEuYW5ub3RhdGUoMTEsbm90ZSgi5ZCI5oiQ5pyr6aG16YeN54K556yU
+          6K6wIixpbXBvcnRhbnQ6dHJ1ZSkpCnZhciBzYXZlZEIgPSBSZWFkaW5nUmVjb3JkKHBhZ2U6IDQp
+          CnNhdmVkQi52aXNpdChSZWFkaW5nV2luZG93KGNvdW50OiAxMiwgc3ByZWFkOiBmYWxzZSwgYW5j
+          aG9yOiA0KSkKc2F2ZWRCLnRvZ2dsZUJvb2ttYXJrKCkKc2F2ZWRBLnNhdmUoa2V5OmFLZXksc3Rv
+          cmU6ZGVmYXVsdHMpCnNhdmVkQi5zYXZlKGtleTpiS2V5LHN0b3JlOmRlZmF1bHRzKQpsZXQgYmFj
+          a0EgPSBSZWFkaW5nUmVjb3JkLmxvYWQoa2V5OmFLZXksY291bnQ6MTIsc3RvcmU6ZGVmYXVsdHMp
+          CmxldCBiYWNrQiA9IFJlYWRpbmdSZWNvcmQubG9hZChrZXk6YktleSxjb3VudDoxMixzdG9yZTpk
+          ZWZhdWx0cykKc3VpdGUuZXhwZWN0KGJhY2tBID09IHNhdmVkQSAmJiBjbG9zZShiYWNrQSwxMiwu
+          c3RhcnJlZCwtMSksICJzYW1lLXByb2Nlc3MtQS1yaWJib24tcmVhZGJhY2siKQpzdWl0ZS5leHBl
+          Y3QoYmFja0IgPT0gc2F2ZWRCICYmIGNsb3NlKGJhY2tCLDEyLC52aXNpdGVkLGV4cGVjdGVkKDQs
+          MTIpKSwgInNhbWUtcHJvY2Vzcy1CLWluZGVwZW5kZW50LXJpYmJvbiIpCmxldCBzaHJ1bmtBID0g
+          UmVhZGluZ1JlY29yZC5sb2FkKGtleTphS2V5LGNvdW50OjMsc3RvcmU6ZGVmYXVsdHMpCnN1aXRl
+          LmV4cGVjdChzaHJ1bmtBLnBhZ2UgPT0gMiAmJiBzaHJ1bmtBLmJvb2ttYXJrcyA9PSBbMl0gJiYg
+          c2hydW5rQS5zZWVuID09IFsyXSAmJiBzaHJ1bmtBLm5vdGVzLmtleXMuc29ydGVkKCkgPT0gWzJd
+          ICYmCiAgICBzaHJ1bmtBLnBhc3NhZ2VCb29rbWFya3MgPT0gW3Bpbl0gJiYgY2xvc2Uoc2hydW5r
+          QSwzLC5hbm5vdGF0ZWQsLTEpLCAiYWN0dWFsLWNvdW50LWNsYW1wLXZhbGlkLW1hcmstYW5kLXBp
+          biIpCnZhciBlZGl0ZWRBID0gc2hydW5rQQplZGl0ZWRBLmFubm90YXRlKDIsbm90ZSgiIixpbXBv
+          cnRhbnQ6ZmFsc2UpKQplZGl0ZWRBLnNhdmUoa2V5OmFLZXksc3RvcmU6ZGVmYXVsdHMpCnN1aXRl
+          LmV4cGVjdChjbG9zZShSZWFkaW5nUmVjb3JkLmxvYWQoa2V5OmFLZXksY291bnQ6MyxzdG9yZTpk
+          ZWZhdWx0cyksMywudmlzaXRlZCwtMSkgJiYKICAgIFJlYWRpbmdSZWNvcmQubG9hZChrZXk6Yktl
+          eSxjb3VudDoxMixzdG9yZTpkZWZhdWx0cykgPT0gc2F2ZWRCLCAiQS1zdHlsZS11cGRhdGUtZG9l
+          cy1ub3QtY2hhbmdlLUIiKQpkZWZhdWx0cy5yZW1vdmVQZXJzaXN0ZW50RG9tYWluKGZvck5hbWU6
+          c3VpdGVOYW1lKQpzdWl0ZS5leHBlY3QoUmVhZGluZ1JlY29yZC5sb2FkKGtleTphS2V5LGNvdW50
+          OjEyLHN0b3JlOmRlZmF1bHRzKS5zaGVsZkJvb2ttYXJrKGNvdW50OjEyKSA9PSAudW5vcGVuZWQg
+          JiYKICAgIFJlYWRpbmdSZWNvcmQubG9hZChrZXk6YktleSxjb3VudDoxMixzdG9yZTpkZWZhdWx0
+          cykuc2hlbGZCb29rbWFyayhjb3VudDoxMikgPT0gLnVub3BlbmVkLCAiaXNvbGF0ZWQtZG9tYWlu
+          LWNsZWFudXAiKQpwcmVjb25kaXRpb24oc3VpdGUuY291bnQgPT0gMjUpCnByaW50KCJCTTFfRklY
+          VFVSRV9QQVNTIGNhc2VzPVwoc3VpdGUuY291bnQpIFNUT0NLX1NIRUxGX01BUktfT05MWSBBUFBM
+          RV9OT1RfUlVOIikK
+          FIXTURE
+          verify main.swift 7251 7645eaa35458d13a2ea0f8985733c056a6b9bce09015863b9640bac988ef93e8 bf49facfe49006b73f8248fab9dee238a7a7a132
+          test "$(find fixtures -type f | wc -l)" = 4
+          printf 'DUO_BM1 stage=STOCK_PIN result=PASS compile_units=4 stock_exact=YES synthetic_only=YES\n'
+          stage=IMAGE
+          image=docker.io/library/swift@sha256:dea1cda968f50709f8a40d68efc84248c2402a12ec03bf2b0ca76cbafc939a39
+          timeout 160s docker pull -q "$image" >image.log 2>&1
+          stage=ISOLATED
+          timeout 260s docker run --rm -i --pull=never --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges --user "$(id -u):$(id -g)" \
+            --tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777,size=512m \
+            --mount "type=bind,src=$PWD/fixtures,dst=/fixtures,readonly" --workdir /fixtures \
+            -e HOME=/tmp -e XDG_CONFIG_HOME=/tmp -e CLANG_MODULE_CACHE_PATH=/tmp/module-cache "$image" /bin/bash -se <<'SWIFT'
+          set -euo pipefail
+          stage=VERSION
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_BM1 stage=%s result=FAIL\n" "$stage"; fi; exit "$rc"' EXIT
+          test "$(uname -m)" = x86_64
+          swiftc --version > /tmp/toolchain
+          grep -Eq 'Swift version 6\.4\.3([[:space:]]|$)' /tmp/toolchain
+          grep -Eq '^Target: x86_64-.*linux' /tmp/toolchain
+          printf 'DUO_BM1 stage=VERSION swift=6.4.3 platform=linux-x86_64 result=PASS\n'
+          stage=COMPILE
+          rc=0
+          timeout 110s swiftc -swift-version 5 -module-cache-path /tmp/module-cache ReadingRecord.swift ReaderLayout.swift ReadingWindow.swift main.swift -o /tmp/bm1-fixture >/tmp/compile.log 2>&1 || rc=$?
+          if [ "$rc" -ne 0 ]; then
+            grep -Eo '(ReadingRecord|ReaderLayout|ReadingWindow|main)\.swift:[0-9]+:[0-9]+: (error|warning)' /tmp/compile.log | sort -u | head -12 || :
+            printf 'DUO_BM1 compile_exit=%s\n' "$rc"
+            exit "$rc"
+          fi
+          printf 'DUO_BM1 stage=COMPILE result=PASS\n'
+          stage=FIXTURE
+          export HOME=$(mktemp -d /tmp/bm1-home.XXXXXX)
+          export XDG_CONFIG_HOME="$HOME/.config"
+          rc=0
+          ulimit -c 0 || :
+          timeout 30s /tmp/bm1-fixture > /tmp/output.log 2>&1 || rc=$?
+          if [ "$rc" -ne 0 ]; then
+            grep -Eo 'BM1 FAIL [A-Za-z0-9-]+' /tmp/output.log | head -8 || :
+            printf 'DUO_BM1 fixture_exit=%s\n' "$rc"
+            exit "$rc"
+          fi
+          test "$(grep -c '^BM1 PASS ' /tmp/output.log)" = 25
+          test "$(wc -l < /tmp/output.log)" = 26
+          test "$(tail -n1 /tmp/output.log)" = 'BM1_FIXTURE_PASS cases=25 STOCK_SHELF_MARK_ONLY APPLE_NOT_RUN'
+          printf '%s\n' 'BM1_FIXTURE_PASS cases=25 STOCK_SHELF_MARK_ONLY APPLE_NOT_RUN'
+          printf 'DUO_BM1 stage=FIXTURE result=PASS scope=STOCK_SHELF_MARK_SYNTHETIC_SAME_PROCESS_READBACK_ONLY APPLE_NOT_RUN\n'
+          SWIFT
