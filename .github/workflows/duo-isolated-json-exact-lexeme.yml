@@ -1,0 +1,95 @@
+name: Duo isolated JSON exact lexeme bounds
+on:
+  push:
+    branches: [codex/duo-json-exact-lexeme-independent]
+    paths: [.github/workflows/duo-isolated-json-exact-lexeme.yml]
+permissions: {}
+concurrency:
+  group: duo-isolated-json-exact-lexeme
+  cancel-in-progress: false
+jobs:
+  checks:
+    if: >-
+      github.repository == 'jinzhx2026/duo-cloud-ci' && github.event.repository.private == false &&
+      github.ref == 'refs/heads/codex/duo-json-exact-lexeme-independent' && github.run_attempt == '1' &&
+      github.event.created == false && github.event.deleted == false && github.event.forced == false &&
+      github.event.before == '0c8ad985889edfef7a5e9fbc36c5da8a1d6c9c2d' && github.event.head_commit.message == 'Run isolated JSON exact lexeme bounds'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Compile and test two exact public Swift inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          unset GH_TOKEN GITHUB_TOKEN || :
+          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+          t=$(mktemp -d)
+          stage=FETCH
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "JSON_EXACT stage=%s result=FAIL\n" "$stage"; fi; rm -rf -- "$t"; exit "$rc"' EXIT
+          cd "$t"
+          test "$(uname -m)" = x86_64
+          git init -q source
+          timeout 95s git -C source -c credential.helper= fetch -q --no-tags --depth=1 https://github.com/jinzhx2026/duo-reader.git 748d3f0cff02b76acf5f1b7e16bc460be3bae278 >fetch.log 2>&1
+          mkdir fixtures
+          stage=PIN
+          timeout 20s python3 -I -B - >pin.log 2>&1 <<'PY'
+          from pathlib import Path
+          import hashlib, subprocess
+          commit='748d3f0cff02b76acf5f1b7e16bc460be3bae278'
+          def git(*a):
+              return subprocess.check_output(['git','--no-replace-objects','-C','source',*a])
+          assert git('rev-parse',commit+'^{commit}').decode().strip()==commit
+          assert git('rev-parse',commit+'^{tree}').decode().strip()=='27f2874c2298f25f777443747debb75bdcd70280'
+          pins={
+              'ci/local-json-preview-draft/LocalJSONPreview.swift':'7086e312b7db2281425a3782e220a78197d7328d',
+              'ci/local-json-exact-lexeme-draft/JSONExactLexemeChecks.swift':'23de27bff8b3ffe75fb5d2cdfd667b80dd095c8d',
+          }
+          sums=[]
+          for q,h in pins.items():
+              spec=commit+':'+q
+              assert git('rev-parse',spec).decode().strip()==h
+              assert git('cat-file','-t',h).strip()==b'blob'
+              b=git('show',spec)
+              assert len(b)<=65536
+              assert hashlib.sha1(b'blob '+str(len(b)).encode()+b'\0'+b).hexdigest()==h
+              name=Path(q).name
+              (Path('fixtures')/name).write_bytes(b)
+              sums.append(hashlib.sha256(b).hexdigest()+'  '+name+'\n')
+          (Path('fixtures')/'sha256sums').write_text(''.join(sums),encoding='ascii')
+          assert len(list(Path('fixtures').iterdir()))==3
+          PY
+          printf 'JSON_EXACT stage=PIN result=PASS compile_units=2\n'
+          stage=IMAGE
+          image=docker.io/library/swift@sha256:dea1cda968f50709f8a40d68efc84248c2402a12ec03bf2b0ca76cbafc939a39
+          timeout 160s docker pull -q "$image" >image.log 2>&1
+          stage=ISOLATED
+          timeout 145s docker run --rm -i --pull=never --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges --user "$(id -u):$(id -g)" \
+            --tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777,size=512m \
+            --mount "type=bind,src=$PWD/fixtures,dst=/fixtures,readonly" --workdir /fixtures \
+            -e HOME=/tmp -e CLANG_MODULE_CACHE_PATH=/tmp/module-cache "$image" /bin/bash -se <<'SWIFT'
+          set -euo pipefail
+          stage=VERSION
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "JSON_EXACT inner_stage=%s result=FAIL\n" "$stage"; fi; exit "$rc"' EXIT
+          test "$(uname -m)" = x86_64
+          timeout 10s swiftc --version >/tmp/toolchain 2>&1
+          grep -Eq 'Swift version 6\.4\.3([[:space:]]|$)' /tmp/toolchain
+          grep -Eq '^Target: x86_64-.*linux' /tmp/toolchain
+          printf 'JSON_EXACT stage=VERSION swift=6.4.3 platform=linux-x86_64 result=PASS\n'
+          stage=SHA_BEFORE
+          sha256sum -c sha256sums >/tmp/sha-before.log 2>&1
+          printf 'JSON_EXACT stage=SHA_BEFORE result=PASS compile_units=2\n'
+          stage=COMPILE
+          timeout 95s swiftc -swift-version 5 -parse-as-library -module-cache-path /tmp/module-cache LocalJSONPreview.swift JSONExactLexemeChecks.swift -o /tmp/check >/tmp/compile.log 2>&1
+          printf 'JSON_EXACT stage=COMPILE result=PASS\n'
+          stage=FIXTURE
+          ulimit -f 64
+          timeout 20s /tmp/check >/tmp/output.log 2>/tmp/fixture.err
+          test ! -s /tmp/fixture.err
+          printf 'JSON_EXACT_LEXEME_BOUNDS_ONLY_OK\n' | cmp -s - /tmp/output.log
+          printf 'JSON_EXACT_LEXEME_BOUNDS_ONLY_OK\n'
+          stage=SHA_AFTER
+          sha256sum -c sha256sums >/tmp/sha-after.log 2>&1
+          printf 'JSON_EXACT stage=SHA_AFTER result=PASS compile_units=2 scope=PURE_PARSER_SYNTHETIC_ONLY APPLE_NOT_RUN\n'
+          SWIFT
