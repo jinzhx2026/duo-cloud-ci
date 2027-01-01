@@ -1,0 +1,292 @@
+name: Duo isolated ODT ZIP descriptor shape
+on:
+  push:
+    branches: [codex/duo-odt-zip-descriptor-shape-independent]
+    paths: [.github/workflows/duo-isolated-odt-zip-descriptor-shape.yml]
+permissions: {}
+concurrency:
+  group: duo-isolated-odt-zip-descriptor-shape
+  cancel-in-progress: false
+jobs:
+  checks:
+    if: >-
+      github.repository == 'jinzhx2026/duo-cloud-ci' && github.event.repository.private == false &&
+      github.ref == 'refs/heads/codex/duo-odt-zip-descriptor-shape-independent' && github.run_attempt == '1' &&
+      github.event.created == false && github.event.deleted == false && github.event.forced == false &&
+      github.event.before == '0c8ad985889edfef7a5e9fbc36c5da8a1d6c9c2d' && github.event.head_commit.message == 'Run isolated ODT ZIP descriptor shape'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Compile detached structural-only candidate and synthetic mutations
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          unset GH_TOKEN GITHUB_TOKEN || :
+          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+          t=$(mktemp -d)
+          stage=FETCH
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "ODT_DESCRIPTOR_SHAPE stage=%s result=FAIL\n" "$stage"; fi; rm -rf -- "$t"; exit "$rc"' EXIT
+          cd "$t"
+          test "$(uname -m)" = x86_64
+          git init -q donor
+          timeout 80s git -C donor -c credential.helper= fetch -q --no-tags --depth=1 https://github.com/jinzhx2026/duo-cloud-ci.git 8906b67dce410de11c6ddd14fe94749579b4a238 >fetch.log 2>&1
+          mkdir -m700 fixtures
+          stage=PIN
+          timeout 20s python3 -I -B - >pin.log 2>&1 <<'PY'
+          from pathlib import Path
+          import base64, hashlib, re, subprocess
+          commit='8906b67dce410de11c6ddd14fe94749579b4a238'
+          def git(*a):
+              return subprocess.check_output(['git','--no-replace-objects','-C','donor',*a])
+          assert git('rev-parse',commit+'^{commit}').decode().strip()==commit
+          assert git('rev-parse',commit+'^{tree}').decode().strip()=='bf948e2e15679dcfb3f6667b1a120e0cd3003e3c'
+          p=commit+':.github/workflows/duo-isolated-odt-office-package-boundary.yml'
+          raw=git('show',p)
+          assert len(raw)==32404
+          assert hashlib.sha256(raw).hexdigest()=='2fbeb1b94012663599a072545d520ca852f3b1c8459bd0a97c6dfda05c77f785'
+          assert hashlib.sha1(b'blob '+str(len(raw)).encode()+b'\0'+raw).hexdigest()=='9c84fd1c674dc76a134aa7c6ae51bf2a1915d4b9'
+          # Extract ONLY the previously published neutral donor, never execute old workflow.
+          lines=raw.decode('utf-8').splitlines()
+          opening="          base64 -d > inputs/fixture/HarborOfficeSynthetic.odt <<'OFFICE'"
+          closing='          OFFICE'
+          assert lines.count(opening)==1 and lines.count(closing)==1
+          first,last=lines.index(opening),lines.index(closing)
+          assert first<last and all(re.fullmatch(r'          [A-Za-z0-9+/=]{1,96}',v) for v in lines[first+1:last])
+          b=base64.b64decode(''.join(v[10:] for v in lines[first+1:last]),validate=True)
+          assert len(b)==8877 and hashlib.sha256(b).hexdigest()=='2cd5549c37d0d69a0375d0cee83312fb1c7b072f831772a2c3eb683ece8ea050'
+          (Path('fixtures')/'HarborOfficeSynthetic.odt').write_bytes(b)
+          PY
+          cat > fixtures/OfficeZIPDescriptorShape.swift <<'SOURCE'
+          import Foundation
+          
+          /// Detached structural receipt ONLY. This is not an ODT parser or admission,
+          /// does not decompress, verify payload CRC, inspect XML, or authorize a reader.
+          enum OfficeZIPDescriptorShape {
+              enum Fault: Error, Equatable { case bounds, shape, descriptor }
+              struct Receipt: Equatable {
+                  let entries: Int
+                  let signedDescriptors: Int
+              }
+              private struct Member {
+                  let start: Int
+                  let end: Int
+              }
+              static func inspect(_ data: Data) throws -> Receipt {
+                  let cap = 8 << 20, decodedCap = 1 << 20
+                  guard Int.bitWidth >= 64, data.count >= 22, data.count <= cap
+                  else { throw Fault.bounds }
+                  let b = Array(data)
+                  func range(_ start: Int, _ length: Int, before end: Int) throws -> Range<Int> {
+                      guard end >= 0, end <= b.count, start >= 0, start <= end,
+                            length >= 0, length <= end - start else { throw Fault.bounds }
+                      return start..<(start + length)
+                  }
+                  // Used only inside fixed-width header ranges checked above each use.
+                  func u16(_ i: Int) -> Int {
+                      Int(b[i]) | Int(b[i+1]) << 8
+                  }
+                  func u32(_ i: Int) -> Int {
+                      u16(i) | u16(i+2) << 16
+                  }
+          
+                  // Exact new office-package profile; not a generic archive whitelist.
+                  // Do not infer admission from recognized names.
+                  let descriptorNames: Set<String> = [
+                      "styles.xml","manifest.rdf","content.xml","meta.xml","settings.xml","META-INF/manifest.xml"
+                  ]
+                  let storedNames: Set<String> = ["mimetype","Configurations2/","Thumbnails/thumbnail.png"]
+                  let names = descriptorNames.union(storedNames)
+                  let e = b.count - 22
+                  guard u32(e) == 0x06054b50, u16(e+4) == 0, u16(e+6) == 0,
+                        u16(e+8) == names.count, u16(e+10) == names.count, u16(e+20) == 0
+                  else { throw Fault.shape }
+                  let directory = u32(e+16), dirSize = u32(e+12)
+                  guard directory <= e, dirSize == e-directory else { throw Fault.shape }
+                  var cursor = directory, total = 0, count = 0
+                  var seen = Set<String>(), members: [Member] = []
+                  for _ in 0..<names.count {
+                      _ = try range(cursor, 46, before: e)
+                      guard u32(cursor) == 0x02014b50,
+                            u16(cursor+4) == 20, u16(cursor+6) == 20,
+                            u16(cursor+30) == 0, u16(cursor+32) == 0,
+                            u16(cursor+34) == 0, u16(cursor+36) == 0, u32(cursor+38) == 0
+                      else { throw Fault.shape }
+                      let flags = u16(cursor+8), method = u16(cursor+10)
+                      let crc = u32(cursor+16), packed = u32(cursor+20), plain = u32(cursor+24)
+                      let nameLength = u16(cursor+28), local = u32(cursor+42)
+                      guard (1...24).contains(nameLength) else { throw Fault.shape }
+                      let nameRange = try range(cursor+46, nameLength, before: e)
+                      guard let name = String(bytes: b[nameRange], encoding: .ascii),
+                            names.contains(name), seen.insert(name).inserted
+                      else { throw Fault.shape }
+                      let central = cursor
+                      cursor = nameRange.upperBound
+                      let hasDescriptor = descriptorNames.contains(name)
+                      guard flags == (hasDescriptor ? 0x808 : 0x800), method == (hasDescriptor ? 8 : 0),
+                            plain <= decodedCap-total, packed <= cap
+                      else { throw Fault.shape }
+                      if name == "Configurations2/" {
+                          guard packed == 0, plain == 0, crc == 0 else { throw Fault.shape }
+                      } else {
+                          guard packed > 0, plain > 0 else { throw Fault.shape }
+                          if !hasDescriptor {
+                              guard packed == plain else { throw Fault.shape }
+                          }
+                          if name == "mimetype" { guard local == 0, plain == 39 else { throw Fault.shape } }
+                      }
+                      total += plain
+                      _ = try range(local, 30, before: directory)
+                      guard u32(local) == 0x04034b50, u16(local+4) == 20,
+                            u16(local+6) == flags, u16(local+8) == method,
+                            u16(local+10) == u16(central+12),
+                            u16(local+12) == u16(central+14),
+                            u16(local+26) == nameLength, u16(local+28) == 0
+                      else { throw Fault.shape }
+                      let localName = try range(local+30, nameLength, before: directory)
+                      guard b[localName].elementsEqual(b[nameRange]) else { throw Fault.shape }
+                      let payload = try range(localName.upperBound, packed, before: directory)
+                      var end = payload.upperBound
+                      if hasDescriptor {
+                          guard u32(local+14) == 0, u32(local+18) == 0, u32(local+22) == 0
+                          else { throw Fault.descriptor }
+                          _ = try range(end, 16, before: directory)
+                          guard u32(end) == 0x08074b50, u32(end+4) == crc,
+                                u32(end+8) == packed, u32(end+12) == plain
+                          else { throw Fault.descriptor }
+                          end += 16
+                          count += 1
+                      } else {
+                          guard u32(local+14) == crc, u32(local+18) == packed, u32(local+22) == plain
+                          else { throw Fault.shape }
+                      }
+                      members.append(Member(start: local, end: end))
+                  }
+                  guard cursor == e, seen == names, count == descriptorNames.count else { throw Fault.shape }
+                  var previous = 0
+                  for member in members.sorted(by: { $0.start < $1.start }) {
+                      guard member.start == previous, member.end > member.start else { throw Fault.shape }
+                      previous = member.end
+                  }
+                  guard previous == directory else { throw Fault.shape }
+                  return Receipt(entries: members.count, signedDescriptors: count)
+              }
+          }
+          SOURCE
+          cat > fixtures/OfficeZIPDescriptorShapeChecks.swift <<'FIXTURE'
+          import Foundation
+          
+          @main struct OfficeZIPDescriptorShapeChecks {
+              enum CheckFailure: Error { case mismatch }
+              static func main() throws {
+                  let original = try Data(contentsOf: URL(fileURLWithPath: "/inputs/fixture/HarborOfficeSynthetic.odt"))
+                  guard original.count == 8877 else { throw CheckFailure.mismatch }
+                  let expected = OfficeZIPDescriptorShape.Receipt(entries: 9, signedDescriptors: 6)
+                  var checks = 0
+                  func check(_ yes: Bool) throws {
+                      guard yes else { throw CheckFailure.mismatch }
+                      checks += 1
+                  }
+                  func changed(_ raw: Data, _ offset: Int, _ bytes: [UInt8]) -> Data {
+                      var b = raw
+                      b.replaceSubrange(offset..<(offset+bytes.count), with: bytes)
+                      return b
+                  }
+                  func set16(_ b: Data, _ o: Int, _ v: UInt16) -> Data {
+                      changed(b,o,[UInt8(truncatingIfNeeded:v),UInt8(truncatingIfNeeded:v>>8)])
+                  }
+                  func set32(_ b: Data, _ o: Int, _ v: UInt32) -> Data {
+                      changed(b,o,(0..<4).map { UInt8(truncatingIfNeeded:v >> ($0*8)) })
+                  }
+                  func refuses(_ b: Data, _ expected: OfficeZIPDescriptorShape.Fault? = nil) throws {
+                      do {
+                          _ = try OfficeZIPDescriptorShape.inspect(b)
+                          throw CheckFailure.mismatch
+                      } catch let actual as OfficeZIPDescriptorShape.Fault {
+                          try check(expected.map { $0 == actual } ?? true)
+                      }
+                  }
+                  try check(try OfficeZIPDescriptorShape.inspect(original) == expected)
+                  // Real descriptor immediately after the styles.xml compressed payload.
+                  let descriptor = 2602, central = 8435, local = 123, end = 8855
+                  try refuses(set32(original,descriptor,0),.descriptor)
+                  try refuses(set32(original,descriptor+4,0),.descriptor)
+                  try refuses(set32(original,descriptor+8,0),.descriptor)
+                  try refuses(set32(original,descriptor+12,0),.descriptor)
+                  try refuses(set32(original,local+14,1),.descriptor)
+                  try refuses(set32(original,local+18,1),.descriptor)
+                  try refuses(set32(original,local+22,1),.descriptor)
+                  // A local flag mismatch, encrypted member, and no-descriptor declaration.
+                  try refuses(set16(original,local+6,0x800),.shape)
+                  try refuses(set16(original,central+8,0x809),.shape)
+                  try refuses(set16(original,central+8,0x800),.shape)
+                  // Local extra, central extra, and forbidden local/central path.
+                  try refuses(set16(original,local+28,1),.shape)
+                  try refuses(set16(original,central+30,1),.shape)
+                  try refuses(changed(original,local+30,Array("otherx.xml".utf8)),.shape)
+                  var escape = changed(original,8549+46,Array("../evil.xml".utf8))
+                  escape = changed(escape,2937+30,Array("../evil.xml".utf8))
+                  try refuses(escape,.shape)
+                  var duplicate = changed(original,8660+46,Array("manifest.rdf".utf8))
+                  duplicate = changed(duplicate,4418+30,Array("manifest.rdf".utf8))
+                  try refuses(duplicate,.shape)
+                  // Impossible local offset, oversized expansion, forbidden ZIP64 sentinel, disk split.
+                  try refuses(set32(original,central+42,0xffff_ffff),.bounds)
+                  try refuses(set32(original,central+24,0x10_0001),.shape)
+                  try refuses(set16(original,end+10,0xffff),.shape)
+                  try refuses(set16(original,end+4,1),.shape)
+                  // Whole file directory/EOCD cannot have trailing bytes.
+                  var trailing=original; trailing.append(0)
+                  try refuses(trailing,.shape)
+                  // Put an unreferenced byte between the last descriptor and directory.
+                  // All directory/local member fields remain unchanged except EOCD directory offset.
+                  var gap=original; gap.insert(0,at:8319)
+                  gap=set32(gap,end+1+16,8320)
+                  try refuses(gap,.shape)
+                  // A changed payload with matching metadata is deliberately NOT detected:
+                  // this proves the receipt cannot be used as actual CRC/admission authority.
+                  let changedPayload = changed(original,local+30+11,[original[local+30+11]^1])
+                  try check(try OfficeZIPDescriptorShape.inspect(changedPayload) == expected)
+                  guard checks == 23 else { throw CheckFailure.mismatch }
+                  print("ODT_ZIP_DESCRIPTOR_STRUCTURE_ONLY_OK 23 PAYLOAD_NOT_VERIFIED")
+              }
+          }
+          FIXTURE
+          test "$(git hash-object fixtures/OfficeZIPDescriptorShape.swift)" = be7bdf6695ee9d7577d59c71db973af711fe1cf1
+          test "$(git hash-object fixtures/OfficeZIPDescriptorShapeChecks.swift)" = 05ce677d57292af022b9c0cee37bcded71f35b7f
+          (cd fixtures; printf '%s\n' '9c5a1b73425ee29b31903f90f8d9dded5cefd2964d1b74eaeb2fb5f1eeb77cf0  OfficeZIPDescriptorShape.swift' 'b11ca668aca8f5a77b8bf48c50f53469956fe54d96ce80909dd9137421c7662b  OfficeZIPDescriptorShapeChecks.swift' '2cd5549c37d0d69a0375d0cee83312fb1c7b072f831772a2c3eb683ece8ea050  HarborOfficeSynthetic.odt' >sha256sums; sha256sum -c sha256sums >../sha-before.log)
+          test "$(find fixtures -maxdepth 1 -type f | wc -l)" = 4
+          printf 'ODT_DESCRIPTOR_SHAPE stage=PIN result=PASS compile_units=2 donor=PUBLIC_NEUTRAL_8877\n'
+          stage=IMAGE
+          image=docker.io/library/swift@sha256:dea1cda968f50709f8a40d68efc84248c2402a12ec03bf2b0ca76cbafc939a39
+          timeout 160s docker pull -q "$image" >image.log 2>&1
+          stage=ISOLATED
+          timeout 145s docker run --rm -i --pull=never --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges --user "$(id -u):$(id -g)" \
+            --tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777,size=512m \
+            --mount "type=bind,src=$PWD/fixtures,dst=/inputs/fixture,readonly" --workdir /inputs/fixture \
+            -e HOME=/tmp -e CLANG_MODULE_CACHE_PATH=/tmp/module-cache "$image" /bin/bash -se <<'SWIFT'
+          set -euo pipefail
+          stage=VERSION
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "ODT_DESCRIPTOR_SHAPE inner_stage=%s result=FAIL\n" "$stage"; fi; exit "$rc"' EXIT
+          test "$(uname -m)" = x86_64
+          timeout 10s swiftc --version >/tmp/toolchain 2>&1
+          grep -Eq 'Swift version 6\.4\.3([[:space:]]|$)' /tmp/toolchain
+          grep -Eq '^Target: x86_64-.*linux' /tmp/toolchain
+          printf 'ODT_DESCRIPTOR_SHAPE stage=VERSION swift=6.4.3 platform=linux-x86_64 result=PASS\n'
+          stage=SHA_BEFORE
+          sha256sum -c sha256sums >/tmp/sha-before.log 2>&1
+          printf 'ODT_DESCRIPTOR_SHAPE stage=SHA_BEFORE result=PASS files=3\n'
+          stage=COMPILE
+          timeout 95s swiftc -swift-version 5 -parse-as-library -module-cache-path /tmp/module-cache OfficeZIPDescriptorShape.swift OfficeZIPDescriptorShapeChecks.swift -o /tmp/check >/tmp/compile.log 2>&1
+          printf 'ODT_DESCRIPTOR_SHAPE stage=COMPILE result=PASS\n'
+          stage=FIXTURE
+          ulimit -f 64
+          timeout 20s /tmp/check >/tmp/output.log 2>/tmp/fixture.err
+          test ! -s /tmp/fixture.err
+          printf 'ODT_ZIP_DESCRIPTOR_STRUCTURE_ONLY_OK 23 PAYLOAD_NOT_VERIFIED\n' | cmp -s - /tmp/output.log
+          printf 'ODT_ZIP_DESCRIPTOR_STRUCTURE_ONLY_OK 23 PAYLOAD_NOT_VERIFIED\n'
+          stage=SHA_AFTER
+          sha256sum -c sha256sums >/tmp/sha-after.log 2>&1
+          printf 'ODT_DESCRIPTOR_SHAPE stage=SHA_AFTER result=PASS files=3 scope=ZIP_DESCRIPTOR_STRUCTURAL_ONLY PAYLOAD_XML_ADMISSION_NOT_VERIFIED APPLE_NOT_RUN\n'
+          SWIFT
