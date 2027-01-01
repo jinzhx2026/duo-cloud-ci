@@ -1,0 +1,193 @@
+name: Duo isolated stock citation eligibility
+on:
+  push:
+    branches: [codex/duo-stock-citation-eligibility-independent]
+    paths: [.github/workflows/duo-isolated-stock-citation-eligibility.yml]
+permissions: {}
+concurrency:
+  group: duo-isolated-stock-citation-eligibility
+  cancel-in-progress: false
+jobs:
+  checks:
+    if: >-
+      github.repository == 'jinzhx2026/duo-cloud-ci' && github.event.repository.private == false &&
+      github.ref == 'refs/heads/codex/duo-stock-citation-eligibility-independent' && github.run_attempt == '1' &&
+      github.event.created == false && github.event.deleted == false && github.event.forced == false &&
+      github.event.before == '0c8ad985889edfef7a5e9fbc36c5da8a1d6c9c2d' && github.event.head_commit.message == 'Run isolated stock citation eligibility'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Compile exact stock pure citation prefix and reading record inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          unset GH_TOKEN GITHUB_TOKEN || :
+          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+          t=$(mktemp -d)
+          stage=FETCH
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "STOCK_CITATION_ELIGIBILITY stage=%s result=FAIL\n" "$stage"; fi; rm -rf -- "$t"; exit "$rc"' EXIT
+          cd "$t"
+          test "$(uname -m)" = x86_64
+          git init -q source
+          timeout 95s git -C source -c credential.helper= fetch -q --no-tags --depth=1 https://github.com/jinzhx2026/duo-reader.git 748d3f0cff02b76acf5f1b7e16bc460be3bae278 >fetch.log 2>&1
+          mkdir fixtures
+          stage=PIN
+          timeout 20s python3 -I -B - >pin.log 2>&1 <<'PY'
+          from pathlib import Path
+          import hashlib,subprocess
+          commit='748d3f0cff02b76acf5f1b7e16bc460be3bae278'
+          def git(*a):
+              return subprocess.check_output(['git','--no-replace-objects','-C','source',*a])
+          def blob(b):
+              return hashlib.sha1(b'blob '+str(len(b)).encode()+b'\0'+b).hexdigest()
+          assert git('rev-parse',commit+'^{commit}').decode().strip()==commit
+          assert git('rev-parse',commit+'^{tree}').decode().strip()=='27f2874c2298f25f777443747debb75bdcd70280'
+          for n,h in {'ReadingRecord.swift':'fd912b6e91bb853492c786a1d42407eb2593cd69','ReadingWindow.swift':'df8464470469fd4fa812c326450d657ce5c6f25c','ReaderLayout.swift':'4672ad29ff316274d0978520928bb2db875239a4'}.items():
+              raw=git('show',commit+':DuoReader/'+n)
+              assert blob(raw)==h
+              (Path('fixtures')/n).write_bytes(raw)
+          raw=git('show',commit+':DuoReader/CitationReview.swift')
+          assert blob(raw)=='0ef0b53816dbef37132516bf0026410427b60ac6'
+          assert hashlib.sha256(raw).hexdigest()=='11c9cfb6dff53c16a62981b03a648d1997d56fea3b4ffb11705efc0a861b918c'
+          marker=b'    // Reopen both sides for every navigation.'
+          assert raw.count(marker)==1
+          prefix,suffix=raw.split(marker)
+          assert len(prefix)==3536 and len(marker+suffix)==2536
+          selected=prefix+b'}\n'
+          assert selected[:-2]+marker+suffix==raw
+          assert blob(selected)=='e75ad5559099508701d99349b547f22f8ee4bdb9'
+          assert hashlib.sha256(selected).hexdigest()=='d4009257cb79258e5037403386e48d1980383be83ca29c2d657d0a23acbc37d9'
+          assert b'@MainActor' not in selected and b'CollectionStore' not in selected
+          (Path('fixtures')/'CitationReviewPure.swift').write_bytes(selected)
+          PY
+          cat > fixtures/StockCitationEligibilityChecks.swift <<'FIXTURE'
+          import Foundation
+          
+          @main struct StockCitationEligibilityChecks {
+              enum CheckFailure: Error { case mismatch }
+              static func main() throws {
+                  let a="owned."+String(repeating:"a",count:64)
+                  let b="owned."+String(repeating:"b",count:64)
+                  func rev(_ key:String)->String { "import-1:"+String(key.dropFirst(6)) }
+                  let left="番茄又称西红柿。",right="西红柿又称番茄。"
+                  let aRows=[left,left,"未采集段落"],bRows=[right,right]
+                  func snapshot(_ key:String,_ lines:[String],title:String="合成书")->CitationReview.Snapshot {
+                      .init(key:key,revision:rev(key),title:title,paragraphs:lines)
+                  }
+                  func record(_ count:Int)->ReadingRecord {
+                      var r=ReadingRecord();r.paragraphCount=count;return r
+                  }
+                  func eligible(_ r:ReadingRecord,_ key:String,_ lines:[String])->CitationReview.Book? {
+                      CitationReview.eligible(r,storedKey:key,current:snapshot(key,lines))
+                  }
+                  var count=0
+                  func check(_ ok:Bool)throws {
+                      guard ok else { throw CheckFailure.mismatch }
+                      count+=1
+                  }
+                  var ar=record(3),br=record(2)
+                  ar.remember(1,text:left,terms:[],verifiedRevision:rev(a),afterDwell:true)
+                  br.remember(0,text:right,terms:[],verifiedRevision:rev(b),afterDwell:true)
+                  guard let ab=eligible(ar,a,aRows),let bb=eligible(br,b,bRows) else { throw CheckFailure.mismatch }
+                  try check(ab.paragraphs==["",left,""] && bb.paragraphs==[right,""])
+                  let pair=CitationReview.Suggestion(relation:.alias,
+                      left:.init(key:a,title:"合成书",revision:rev(a),sentence:left,paragraph:1),
+                      right:.init(key:b,title:"合成书",revision:rev(b),sentence:right,paragraph:0))
+                  try check(CitationReview.proposals([a:ab,b:bb])==Set([pair]))
+                  // A duplicate still exists at paragraph 0, but the captured paragraph
+                  // was 1 and no current candidate may silently move to the duplicate.
+                  try check(eligible(ar,a,[left,"改变原句","未采集段落"])==nil)
+                  var stale=record(3)
+                  stale.remember(1,text:left,terms:[],verifiedRevision:"import-0:"+String(a.dropFirst(6)))
+                  try check(eligible(stale,a,aRows)==nil)
+                  try check(eligible(ar,a,Array(aRows.dropLast()))==nil)
+                  try check(CitationReview.eligible(ar,storedKey:a,current:snapshot(b,aRows))==nil)
+                  let upper="owned."+String(repeating:"A",count:64)
+                  var upperRecord=record(1)
+                  upperRecord.remember(0,text:left,terms:[],verifiedRevision:rev(upper))
+                  try check(eligible(upperRecord,upper,[left])==nil &&
+                            CitationReview.eligible(ar,storedKey:a,current:snapshot(a,aRows,title:""))==nil)
+                  var seenOnly=record(3)
+                  seenOnly.visit(ReadingWindow(count:3,spread:false,anchor:1))
+                  seenOnly.remember(1,text:left,terms:[]) // legacy, no verified revision
+                  try check(eligible(seenOnly,a,aRows)==nil)
+                  let nfd="潮汐e\u{0301}",nfc="潮汐é"
+                  guard nfd==nfc,!nfd.utf8.elementsEqual(nfc.utf8) else { throw CheckFailure.mismatch }
+                  var unicode=record(1)
+                  unicode.remember(0,text:nfd,terms:[],verifiedRevision:rev(a))
+                  try check(eligible(unicode,a,[nfc])==nil &&
+                            eligible(unicode,a,[nfd])?.paragraphs.first?.utf8.elementsEqual(nfd.utf8)==true)
+                  var note=record(1)
+                  note.annotate(0,.init(text:left,important:true,quote:"另一个句子",subject:nil),verifiedRevision:rev(a))
+                  try check(eligible(note,a,[left])==nil) // note body cannot substitute quote
+                  note.annotate(0,.init(text:"自编批注",important:false,quote:left,subject:nil),verifiedRevision:rev(a))
+                  guard eligible(note,a,[left])?.paragraphs==[left] else { throw CheckFailure.mismatch }
+                  note.annotate(0,.init(text:"编辑批注",important:false,quote:left,subject:nil))
+                  guard eligible(note,a,[left])?.paragraphs==[left] else { throw CheckFailure.mismatch }
+                  note.annotate(0,.init(text:"编辑批注",important:false,quote:right,subject:nil))
+                  try check(eligible(note,a,[right])==nil)
+                  let long=String(repeating:"潮",count:241)
+                  var longRecord=record(1)
+                  longRecord.remember(0,text:long,terms:[],verifiedRevision:rev(a),afterDwell:true)
+                  guard longRecord.extracts?.first?.text.count==240,eligible(longRecord,a,[long])==nil else { throw CheckFailure.mismatch }
+                  longRecord.annotate(0,.init(text:"独立批注",important:true,quote:long,subject:nil),verifiedRevision:rev(a))
+                  try check(eligible(longRecord,a,[long])?.paragraphs==[long])
+                  var repeatedA=ar,repeatedB=br
+                  repeatedA.remember(0,text:left,terms:[],verifiedRevision:rev(a))
+                  repeatedB.remember(1,text:right,terms:[],verifiedRevision:rev(b))
+                  guard let ra=eligible(repeatedA,a,aRows),let rb=eligible(repeatedB,b,bRows) else { throw CheckFailure.mismatch }
+                  let repeated=CitationReview.proposals([a:ra,b:rb])
+                  try check(repeated.count==4 && Set(repeated.map{$0.left.paragraph})==[0,1] &&
+                            Set(repeated.map{$0.right.paragraph})==[0,1])
+                  var sameBook=record(2)
+                  sameBook.remember(0,text:left,terms:[],verifiedRevision:rev(a))
+                  sameBook.remember(1,text:right,terms:[],verifiedRevision:rev(a))
+                  guard let single=eligible(sameBook,a,[left,right]) else { throw CheckFailure.mismatch }
+                  try check(CitationReview.proposals([a:single]).isEmpty)
+                  let archive=try JSONEncoder().encode(ar)
+                  let restored=try JSONDecoder().decode(ReadingRecord.self,from:archive)
+                  guard let restoredBook=eligible(restored,a,aRows) else { throw CheckFailure.mismatch }
+                  try check(CitationReview.proposals([a:restoredBook,b:bb])==[pair])
+                  guard count==15 else { throw CheckFailure.mismatch }
+                  print("STOCK_CITATION_ELIGIBILITY_ONLY_OK 15")
+              }
+          }
+          FIXTURE
+          test "$(git hash-object fixtures/StockCitationEligibilityChecks.swift)" = 4c2da5d892df7a5aa700d64af67ef047afe94b0e
+          (cd fixtures; sha256sum ReadingRecord.swift ReadingWindow.swift ReaderLayout.swift CitationReviewPure.swift StockCitationEligibilityChecks.swift >sha256sums)
+          test "$(find fixtures -maxdepth 1 -type f | wc -l)" = 6
+          printf 'STOCK_CITATION_ELIGIBILITY stage=PIN result=PASS compile_units=5 exact_stock=3 exact_prefix=1 synthetic_fixture=1 actor_not_compiled=YES\n'
+          stage=IMAGE
+          image=docker.io/library/swift@sha256:dea1cda968f50709f8a40d68efc84248c2402a12ec03bf2b0ca76cbafc939a39
+          timeout 160s docker pull -q "$image" >image.log 2>&1
+          stage=ISOLATED
+          timeout 145s docker run --rm -i --pull=never --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges --user "$(id -u):$(id -g)" \
+            --tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777,size=512m \
+            --mount "type=bind,src=$PWD/fixtures,dst=/fixtures,readonly" --workdir /fixtures \
+            -e HOME=/tmp -e CLANG_MODULE_CACHE_PATH=/tmp/module-cache "$image" /bin/bash -se <<'SWIFT'
+          set -euo pipefail
+          stage=VERSION
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "STOCK_CITATION_ELIGIBILITY inner_stage=%s result=FAIL\n" "$stage"; fi; exit "$rc"' EXIT
+          test "$(uname -m)" = x86_64
+          timeout 10s swiftc --version >/tmp/toolchain 2>&1
+          grep -Eq 'Swift version 6\.4\.3([[:space:]]|$)' /tmp/toolchain
+          grep -Eq '^Target: x86_64-.*linux' /tmp/toolchain
+          printf 'STOCK_CITATION_ELIGIBILITY stage=VERSION swift=6.4.3 platform=linux-x86_64 result=PASS\n'
+          stage=SHA_BEFORE
+          sha256sum -c sha256sums >/tmp/sha-before.log 2>&1
+          printf 'STOCK_CITATION_ELIGIBILITY stage=SHA_BEFORE result=PASS files=5\n'
+          stage=COMPILE
+          timeout 95s swiftc -swift-version 5 -parse-as-library -module-cache-path /tmp/module-cache ReadingRecord.swift ReadingWindow.swift ReaderLayout.swift CitationReviewPure.swift StockCitationEligibilityChecks.swift -o /tmp/check >/tmp/compile.log 2>&1
+          printf 'STOCK_CITATION_ELIGIBILITY stage=COMPILE result=PASS\n'
+          stage=FIXTURE
+          ulimit -f 64
+          timeout 20s /tmp/check >/tmp/output.log 2>/tmp/fixture.err
+          test ! -s /tmp/fixture.err
+          printf 'STOCK_CITATION_ELIGIBILITY_ONLY_OK 15\n' | cmp -s - /tmp/output.log
+          printf 'STOCK_CITATION_ELIGIBILITY_ONLY_OK 15\n'
+          stage=SHA_AFTER
+          sha256sum -c sha256sums >/tmp/sha-after.log 2>&1
+          printf 'STOCK_CITATION_ELIGIBILITY stage=SHA_AFTER result=PASS files=5 scope=EXACT_STOCK_PURE_PREFIX_ONLY ACTOR_FILE_NATIVE_NOT_RUN APPLE_NOT_RUN\n'
+          SWIFT
