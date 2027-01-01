@@ -1,0 +1,282 @@
+name: Duo isolated EPUB stock resource resolution
+on:
+  push:
+    branches: [codex/duo-epub-stock-resource-resolution-independent]
+    paths: [.github/workflows/duo-isolated-epub-stock-resource-resolution.yml]
+permissions: {}
+concurrency:
+  group: duo-isolated-epub-stock-resource-resolution
+  cancel-in-progress: false
+jobs:
+  stock-resource-resolution:
+    if: >-
+      github.repository == 'jinzhx2026/duo-cloud-ci' && github.event.repository.private == false &&
+      github.ref == 'refs/heads/codex/duo-epub-stock-resource-resolution-independent' && github.run_attempt == '1' &&
+      github.event.created == false && github.event.deleted == false && github.event.forced == false &&
+      github.event.before == '0c8ad985889edfef7a5e9fbc36c5da8a1d6c9c2d' && github.event.head_commit.message == 'Run isolated EPUB stock resource resolution'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Build official pinned ZIPFoundation and exact stock EPUB resolver
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          unset GH_TOKEN GITHUB_TOKEN || :
+          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+          t=$(mktemp -d)
+          stage=FETCH
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "EPUB_STOCK_RESOURCE stage=%s result=FAIL\n" "$stage"; fi; rm -rf -- "$t"; exit "$rc"' EXIT
+          cd "$t"
+          test "$(uname -m)" = x86_64
+          git init -q source
+          timeout 80s git -C source -c credential.helper= fetch -q --no-tags --depth=1 https://github.com/jinzhx2026/duo-reader.git 0246f744fd5b1be967f16a7f12580e1fd24ab4c7 5442197b82411cfd2385ca0fa7840f3857349dd3 8f182df4169813a3aa14f458db517ccbfd580d1e 748d3f0cff02b76acf5f1b7e16bc460be3bae278 >fetch.log 2>&1
+          stage=DEPENDENCY
+          git init -q upstream
+          timeout 80s git -C upstream -c credential.helper= fetch -q --no-tags --depth=1 https://github.com/weichsel/ZIPFoundation.git refs/tags/0.9.19 >dependency.log 2>&1
+          test "$(git --no-replace-objects -C upstream rev-parse 'FETCH_HEAD^{commit}')" = 02b6abe5f6eef7e3cbd5f247c5cc24e246efcfe0
+          test "$(git --no-replace-objects -C upstream rev-parse 'FETCH_HEAD^{tree}')" = c9636773a59ac51af7aa84f4ec18f050f716a56a
+          printf 'EPUB_STOCK_RESOURCE stage=DEPENDENCY result=PASS version=0.9.19\n'
+          mkdir scripts
+          stage=PIN
+          timeout 25s python3 -I -B - >pin.log 2>&1 <<'PY'
+          from pathlib import Path
+          import hashlib,subprocess
+          commit='0246f744fd5b1be967f16a7f12580e1fd24ab4c7'
+          def git(*a):
+              return subprocess.check_output(['git','--no-replace-objects','-C','source',*a])
+          def blob(b):
+              return hashlib.sha1(b'blob '+str(len(b)).encode()+b'\0'+b).hexdigest()
+          assert git('rev-parse',commit+'^{commit}').decode().strip()==commit
+          assert git('rev-parse',commit+'^{tree}').decode().strip()=='1a312a51cd87c5a00c820e0de1872663e4f2efcd'
+          p='ci/d04-strict-epub-admission-draft/'
+          pins={'prepare.py':'cf612a099ab73892e7aaf50a5a2f73adfc25f94d','StrictCopiedEPUBAdmissionChecks.swift':'4c1ffdb0fa07d0a7e457eebd72be3b027fd2041c','recipe.json':'e286447df4e91bb3108f31e01553e77f585a78fb','README.md':'74c770d749ca1feed5edb9dcee77efcf3d8db03a'}
+          for q,h in pins.items():
+              spec=commit+':'+p+q
+              assert git('rev-parse',spec).decode().strip()==h
+              assert git('cat-file','-t',h).strip()==b'blob'
+              b=git('show',spec)
+              assert blob(b)==h
+              if q!='README.md': (Path('scripts')/q).write_bytes(b)
+          compat='8f182df4169813a3aa14f458db517ccbfd580d1e'
+          assert git('rev-parse',compat+'^{commit}').decode().strip()==compat
+          assert git('rev-parse',compat+'^{tree}').decode().strip()=='cc0c7513a5964882289463148abfedecad87489f'
+          p='ci/d04-epub-linux-cookie-compat-draft/'
+          pins={'linux-compat.recipe.json':'715ca8eff2f80293895d461965bc855a90c33cd8','apply_compat.py':'49012719a50e8bdc822a7dd21af42f2199c6a501','README.md':'a712c72b5e22e029161c7e9bbb600f3fc692d44c'}
+          for q,h in pins.items():
+              spec=compat+':'+p+q
+              assert git('rev-parse',spec).decode().strip()==h
+              assert git('cat-file','-t',h).strip()==b'blob'
+              b=git('show',spec)
+              assert blob(b)==h
+              if q!='README.md': (Path('scripts')/q).write_bytes(b)
+          PY
+          printf 'EPUB_STOCK_RESOURCE stage=PIN result=PASS fixture_inputs=4 compat_inputs=3\n'
+          stage=PREPARE
+          timeout 100s python3 -I -B scripts/prepare.py "$PWD/source" "$PWD/upstream" "$PWD/prepared" >prepare.log 2>&1
+          test "$(cat prepare.log)" = 'D04 STRICT COPIED EPUB SOURCE VERIFIED'
+          printf 'EPUB_STOCK_RESOURCE stage=PREPARE result=PASS official_modulemaps=1 product_units=4\n'
+          stage=COMPAT
+          timeout 30s python3 -I -B scripts/apply_compat.py "$PWD/prepared" "$PWD/inputs" >compat.log 2>&1
+          test "$(cat compat.log)" = 'D04 EPUB LINUX COOKIE COMPAT SOURCE VERIFIED'
+          printf 'EPUB_STOCK_RESOURCE stage=COMPAT result=PASS changed_upstream_files=1 original_untouched=YES\n'
+          stage=STOCK_PREP
+          timeout 25s python3 -I -B - >stock-prep.log 2>&1 <<'PY'
+          import subprocess, shutil
+          
+          import copy,hashlib,io,json,zipfile
+          from pathlib import Path
+          def generate(original, expected, out):
+              assert len(original)==5481 and hashlib.sha256(original).hexdigest()=="c8e00691ca849c5759e54bf655669bc09cb69057ec2c67406fe90967ab64199a"
+              assert len(json.loads(expected))==16
+              copies={"original.epub":original,"expected.json":expected}
+              anchor=b'<item id="second" href="b.xhtml" media-type="application/xhtml+xml"/>'
+              variants={"same.epub":b"a.xhtml","entity.epub":b"&#97;.xhtml","dot.epub":b"./a.xhtml",
+                        "parent.epub":b"../OPS/a.xhtml","missing.epub":b"missing.xhtml",
+                        "nonlocal.epub":b"https://example.invalid/chapter.xhtml"}
+              with zipfile.ZipFile(io.BytesIO(original)) as z:
+                  assert z.testzip() is None
+                  names=z.namelist()
+                  assert names==["mimetype","META-INF/container.xml","OPS/book.opf","OPS/b.xhtml","OPS/nav.xhtml","OPS/a.xhtml"]
+                  for name,href in variants.items():
+                      buf=io.BytesIO()
+                      with zipfile.ZipFile(buf,"w",compression=zipfile.ZIP_STORED,allowZip64=False) as dest:
+                          for info in z.infolist():
+                              raw=z.read(info)
+                              if info.filename=="OPS/book.opf":
+                                  assert raw.count(anchor)==1
+                                  raw=raw.replace(anchor,anchor.replace(b"b.xhtml",href),1)
+                              dest.writestr(copy.copy(info),raw)
+                      copies[name]=buf.getvalue()
+                      with zipfile.ZipFile(io.BytesIO(copies[name])) as changed:
+                          assert changed.namelist()==names and changed.testzip() is None
+                          assert all(changed.read(n)==z.read(n) for n in names if n!="OPS/book.opf")
+                          assert changed.read("OPS/book.opf")!=z.read("OPS/book.opf")
+              for name,raw in copies.items():
+                  (out/name).write_bytes(raw)
+              return {name:hashlib.sha256(raw).hexdigest() for name,raw in sorted(copies.items())}
+          
+          def blob(b):
+              return hashlib.sha1(b'blob '+str(len(b)).encode()+b'\0'+b).hexdigest()
+          def git(*a):
+              return subprocess.check_output(['git','--no-replace-objects','-C','source',*a],timeout=15)
+          commit='748d3f0cff02b76acf5f1b7e16bc460be3bae278'
+          assert git('rev-parse',commit+'^{commit}').decode().strip()==commit
+          assert git('rev-parse',commit+'^{tree}').decode().strip()=='27f2874c2298f25f777443747debb75bdcd70280'
+          stock=git('show',commit+':DuoReader/ImportedBook.swift')
+          assert blob(stock)=='e757f01a711ec3d12bb3e1ad4411a9ee1a22af7d'
+          root=Path('resolver'); root.mkdir(mode=0o700)
+          fixture=root/'fixture'; fixture.mkdir(mode=0o700)
+          for name in ['zip-src','cz']:
+              shutil.copytree(Path('inputs')/name,root/name)
+          assert len(list(root.rglob('module.modulemap')))==1
+          assert blob((root/'zip-src/Archive+MemoryFile.swift').read_bytes())=='b0d7387bafd7caaead1e26186f9ac245eb3138c7'
+          assert blob((root/'cz/module.modulemap').read_bytes())=='9d402b04ab8921326d38cfab5d6040f4647f37da'
+          assert blob((root/'cz/shim.h').read_bytes())=='a04f44214b4cd2d636a420cab6e6eff8fd351dfd'
+          pins=json.loads(Path('inputs/upstream-pins.json').read_text())
+          assert {Path(k).name for k in pins}=={p.name for p in (root/'zip-src').iterdir()}
+          for q,h in pins.items():
+              name=Path(q).name
+              assert blob((root/'zip-src'/name).read_bytes())==('b0d7387bafd7caaead1e26186f9ac245eb3138c7' if name=='Archive+MemoryFile.swift' else h)
+          (fixture/'ImportedBook.swift').write_bytes(stock)
+          hashes=generate((Path('inputs/fixture/original.epub')).read_bytes(),(Path('inputs/fixture/expected.json')).read_bytes(),fixture)
+          assert hashes=={"dot.epub":"617bba49f1bdaf56c03e652ad570c344c858b40e70fb7ae7f95c6749c0e1c710","entity.epub":"185491c8692043279d36284a3e08073da1b46786c1daa212168fdafd5f2782ea","expected.json":"f126d33749e0a7e4ef5b852d3a1f68108b1234b444781c18a2b4910291a56c6e","missing.epub":"cde25de45fd21a7e842a31e4cc33b5db1a910cbb0242eb071a8af973a726f766","nonlocal.epub":"b22e3bd5a6cf1fe01c060312b9986fda34acf64868ecfd11d546b5d5f98fbd72","original.epub":"c8e00691ca849c5759e54bf655669bc09cb69057ec2c67406fe90967ab64199a","parent.epub":"5b32ede2858e9749d81d8b320f07c0b6b2739727e7166d926d9cff5a1f76faf8","same.epub":"181b7890d66ef0e0f120f2e64a988718ea2180b8463abb1b445c76d9dbf45adf"}
+          PY
+          cat > resolver/fixture/EPUBStockResourceChecks.swift <<'FIXTURE'
+          import Foundation
+          
+          @main struct EPUBStockResourceChecks {
+              enum CheckFailure: Error { case mismatch }
+              static func require(_ condition: Bool) throws {
+                  guard condition else { throw CheckFailure.mismatch }
+              }
+              static func main() throws {
+                  guard CommandLine.arguments.count == 2 else { throw CheckFailure.mismatch }
+                  let directory = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
+                  let expected = try JSONDecoder().decode([String].self, from: Data(contentsOf: directory.appendingPathComponent("expected.json")))
+                  try require(expected.count == 16)
+                  let first = Array(expected.prefix(8))
+                  let twice = first + first
+                  for (name, want) in [("original.epub", expected), ("same.epub", twice),
+                                      ("entity.epub", twice), ("dot.epub", twice), ("parent.epub", twice)] {
+                      let input = try Data(contentsOf: directory.appendingPathComponent(name))
+                      // Virtual name only; the actual stock snapshot overload uses passed bytes.
+                      let book = try ImportedBook.openSnapshot(input, named: URL(fileURLWithPath: "/synthetic-only.epub"))
+                      try require(book.paragraphs.count == want.count)
+                      for (row, expectedRow) in zip(book.paragraphs, want) {
+                          try require(row.utf8.elementsEqual(expectedRow.utf8))
+                      }
+                      try require(book.language == "zh-CN" && book.publicationTitle == "潮汐回声")
+                  }
+                  for name in ["missing.epub", "nonlocal.epub"] {
+                      let input = try Data(contentsOf: directory.appendingPathComponent(name))
+                      do {
+                          _ = try ImportedBook.openSnapshot(input, named: URL(fileURLWithPath: "/synthetic-only.epub"))
+                          throw CheckFailure.mismatch
+                      } catch ImportedBook.Failure.invalid { }
+                  }
+                  print("EPUB_STOCK_RESOURCE_RESOLUTION_ONLY_OK 7")
+              }
+          }
+          FIXTURE
+          test "$(git hash-object resolver/fixture/EPUBStockResourceChecks.swift)" = 4a87e540d4011d7d3b1ac448717647ece7cc9963
+          (cd resolver/fixture; sha256sum ImportedBook.swift EPUBStockResourceChecks.swift *.epub expected.json >sha256sums)
+          test "$(find resolver/fixture -maxdepth 1 -type f | wc -l)" = 11
+          printf 'EPUB_STOCK_RESOURCE stage=STOCK_PREP result=PASS stock_unchanged=YES fixture_cases=7\n'
+          stage=IMAGE
+          image=docker.io/library/swift@sha256:dea1cda968f50709f8a40d68efc84248c2402a12ec03bf2b0ca76cbafc939a39
+          timeout 160s docker pull -q "$image" >image.log 2>&1
+          stage=ISOLATED
+          timeout 270s docker run --rm -i --pull=never --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges --user "$(id -u):$(id -g)" \
+            --tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777,size=512m \
+            --mount "type=bind,src=$PWD/resolver,dst=/inputs,readonly" --workdir /inputs \
+            -e HOME=/tmp -e CLANG_MODULE_CACHE_PATH=/tmp/module-cache "$image" /bin/bash -se <<'SWIFT'
+          set -euo pipefail
+          stage=VERSION
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "EPUB_STOCK_RESOURCE stage=%s result=FAIL\n" "$stage"; fi; exit "$rc"' EXIT
+          test "$(uname -m)" = x86_64
+          swiftc --version > /tmp/toolchain
+          grep -Eq 'Swift version 6\.4\.3([[:space:]]|$)' /tmp/toolchain
+          grep -Eq '^Target: x86_64-.*linux' /tmp/toolchain
+          printf 'EPUB_STOCK_RESOURCE stage=VERSION swift=6.4.3 platform=linux-x86_64 result=PASS\n'
+          mkdir -m 700 /tmp/epub-modules /tmp/module-cache
+          test -r /usr/include/zlib.h
+          # Fixed first-error vocabulary only. Do not emit stderr or paths.
+          diagnostics() {
+            known=""
+            for source in /inputs/zip-src/*.swift /inputs/fixture/*.swift; do
+              test -f "$source"
+              name=${source##*/}
+              known="$known $name"
+            done
+            LC_ALL=C awk -v known="$known" '
+            BEGIN { split(known, names, / +/); for (k in names) if (names[k]!="") allowed[names[k]]=1 }
+            match($0,/[A-Za-z0-9_+.-]+\.swift:[0-9]+(:[0-9]+)?: error:/) {
+              start=RSTART; width=RLENGTH
+              loc=substr($0,start,width); sub(/: error:$/,"",loc)
+              split(loc, bits,":")
+              if (!(bits[1] in allowed) || length(bits[2])>6 || length(bits[3])>6) next
+              msg=substr($0,start+width)
+              category="OTHER"
+              if (msg ~ /value of optional type.*must be unwrapped/) category="OPTIONAL_UNWRAP"
+              else if (msg ~ /cannot convert value of type|cannot convert return expression/) category="TYPE_CONVERSION"
+              else if (msg ~ /cannot find.*in scope|has no member/) category="MISSING_SYMBOL"
+              else if (msg ~ /no such module|could not build.*module/) category="MODULE"
+              else if (msg ~ /actor-isolated|actor isolation|main actor/) category="ACTOR"
+              else if (msg ~ /ambiguous use/) category="AMBIGUOUS"
+              else if (msg ~ /extra argument|missing argument|incorrect argument label/) category="ARGUMENT"
+              key=loc " " category
+              if (!(key in seen) && printed<12) {
+                seen[key]=1; printed++
+                printf "EPUB_STOCK_RESOURCE location=%s category=%s\n",loc,category
+              }
+            }
+            END { if (printed==0) print "EPUB_STOCK_RESOURCE location=NONE category=UNCLASSIFIED" }
+            ' "$1"
+            LC_ALL=C awk '/error:/ {
+              msg=substr($0,index($0,"error:")+6)
+              vocabulary="a an and are as at be been before both but by can cannot command compile compiler compiling contains could definition did directory does duplicate emit empty end error executable exists expected explicit external failed failure file files find flag flags for found frontend from function has have illegal import in included includes incompatible input inputs invalid is it library libraries link linker linking location main map missing module modules multiple must name names no non not of only open option options or output outputs parse path private read requires reserved same search should source specified static supported swift target the this to too type unable undefined unexpected unknown unsupported used valid value version was were while with without write written identifier character characters twice once different executable modulemap process permission denied operation permitted argument arguments line number numbers syntax object objects symbol symbols reference references malformed available unavailable dependencies dependency language mode build building generated intermediate declare declaration top level top-level attribute actor isolation declarations package manifest visibility extension provided located given using format fatal redefinition"
+              split(vocabulary, allowed, / +/); for (k in allowed) safe[allowed[k]]=1
+              n=split(msg, words, /[[:space:]]+/); line=""; previous=""
+              for (i=1; i<=n && i<=80; i++) {
+                token=words[i]; if (token=="") continue
+                sub(/[.,:]$/,"",token)
+                nextToken=(token in safe ? token : "[redacted]")
+                if (nextToken=="[redacted]" && previous==nextToken) continue
+                needed=(line=="" ? nextToken : line " " nextToken)
+                if (length(needed)>160) break
+                line=needed; previous=nextToken
+              }
+              if (line=="") line="[redacted]"
+              printf "EPUB_STOCK_RESOURCE error_vocab=%s\n",line
+              printed=1; exit
+            }
+            END { if (!printed) print "EPUB_STOCK_RESOURCE error_vocab=NONE" }' "$1"
+          }
+          stage=ZIP_MODULE
+          rc=0
+          timeout 110s swiftc -swift-version 5 -module-cache-path /tmp/module-cache -parse-as-library -module-name ZIPFoundation -I /inputs/cz -Xcc -D_GNU_SOURCE=1 -emit-library -emit-module -emit-module-path /tmp/epub-modules/ZIPFoundation.swiftmodule /inputs/zip-src/*.swift -o /tmp/epub-modules/libZIPFoundation.so > /tmp/zip.log 2>&1 || rc=$?
+          if [ "$rc" -ne 0 ]; then diagnostics /tmp/zip.log; printf 'EPUB_STOCK_RESOURCE compiler_exit=%s\n' "$rc"; exit "$rc"; fi
+          test -s /tmp/epub-modules/libZIPFoundation.so
+          test -s /tmp/epub-modules/ZIPFoundation.swiftmodule
+          printf 'EPUB_STOCK_RESOURCE stage=ZIP_MODULE result=PASS\n'
+          stage=SHA_BEFORE
+          (cd /inputs/fixture; sha256sum -c sha256sums) >/tmp/sha-before.log 2>&1
+          printf 'EPUB_STOCK_RESOURCE stage=SHA_BEFORE result=PASS files=10\n'
+          stage=FULL_PARSER
+          rc=0
+          timeout 110s swiftc -swift-version 5 -parse-as-library -module-cache-path /tmp/module-cache -I /tmp/epub-modules -I /inputs/cz -Xcc -D_GNU_SOURCE=1 -L /tmp/epub-modules -lZIPFoundation -lz /inputs/fixture/ImportedBook.swift /inputs/fixture/EPUBStockResourceChecks.swift -o /tmp/epub-check >/tmp/compile.log 2>&1 || rc=$?
+          if [ "$rc" -ne 0 ]; then diagnostics /tmp/compile.log; printf 'EPUB_STOCK_RESOURCE compiler_exit=%s\n' "$rc"; exit "$rc"; fi
+          printf 'EPUB_STOCK_RESOURCE stage=FULL_PARSER result=PASS\n'
+          stage=FIXTURE
+          rc=0
+          LD_LIBRARY_PATH=/tmp/epub-modules timeout 25s /tmp/epub-check /inputs/fixture >/tmp/output.log 2>/tmp/fixture.err || rc=$?
+          if [ "$rc" -ne 0 ]; then printf 'EPUB_STOCK_RESOURCE fixture_exit=%s\n' "$rc"; exit "$rc"; fi
+          test ! -s /tmp/fixture.err
+          printf 'EPUB_STOCK_RESOURCE_RESOLUTION_ONLY_OK 7\n' | cmp -s - /tmp/output.log
+          printf 'EPUB_STOCK_RESOURCE_RESOLUTION_ONLY_OK 7\n'
+          stage=SHA_AFTER
+          (cd /inputs/fixture; sha256sum -c sha256sums) >/tmp/sha-after.log 2>&1
+          printf 'EPUB_STOCK_RESOURCE stage=SHA_AFTER result=PASS files=10 scope=ACTUAL_STOCK_SYNTHETIC_ZIP_ONLY APPLE_NOT_RUN\n'
+          SWIFT
