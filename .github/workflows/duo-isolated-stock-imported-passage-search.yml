@@ -1,0 +1,329 @@
+name: Duo isolated stock imported passage search
+on:
+  push:
+    branches: [codex/duo-stock-imported-passage-search-independent]
+    paths: [.github/workflows/duo-isolated-stock-imported-passage-search.yml]
+permissions: {}
+concurrency:
+  group: duo-isolated-stock-imported-passage-search
+  cancel-in-progress: false
+jobs:
+  stock-imported-passage-search:
+    if: >-
+      github.repository == 'jinzhx2026/duo-cloud-ci' && github.event.repository.private == false &&
+      github.ref == 'refs/heads/codex/duo-stock-imported-passage-search-independent' && github.run_attempt == '1' &&
+      github.event.created == false && github.event.deleted == false && github.event.forced == false &&
+      github.event.before == '0c8ad985889edfef7a5e9fbc36c5da8a1d6c9c2d' && github.event.head_commit.message == 'Run isolated stock imported passage search'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Build exact stock TXT EPUB parser and SQLite passage index
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          unset GH_TOKEN GITHUB_TOKEN || :
+          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+          t=$(mktemp -d)
+          stage=FETCH
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "STOCK_IMPORTED_SEARCH stage=%s result=FAIL\n" "$stage"; fi; rm -rf -- "$t"; exit "$rc"' EXIT
+          cd "$t"
+          test "$(uname -m)" = x86_64
+          git init -q source
+          timeout 80s git -C source -c credential.helper= fetch -q --no-tags --depth=1 https://github.com/jinzhx2026/duo-reader.git 0246f744fd5b1be967f16a7f12580e1fd24ab4c7 5442197b82411cfd2385ca0fa7840f3857349dd3 8f182df4169813a3aa14f458db517ccbfd580d1e 748d3f0cff02b76acf5f1b7e16bc460be3bae278 >fetch.log 2>&1
+          stage=DEPENDENCY
+          git init -q upstream
+          timeout 80s git -C upstream -c credential.helper= fetch -q --no-tags --depth=1 https://github.com/weichsel/ZIPFoundation.git refs/tags/0.9.19 >dependency.log 2>&1
+          test "$(git --no-replace-objects -C upstream rev-parse 'FETCH_HEAD^{commit}')" = 02b6abe5f6eef7e3cbd5f247c5cc24e246efcfe0
+          test "$(git --no-replace-objects -C upstream rev-parse 'FETCH_HEAD^{tree}')" = c9636773a59ac51af7aa84f4ec18f050f716a56a
+          printf 'STOCK_IMPORTED_SEARCH stage=DEPENDENCY result=PASS version=0.9.19\n'
+          mkdir scripts
+          stage=PIN
+          timeout 25s python3 -I -B - >pin.log 2>&1 <<'PY'
+          from pathlib import Path
+          import hashlib,subprocess
+          commit='0246f744fd5b1be967f16a7f12580e1fd24ab4c7'
+          def git(*a):
+              return subprocess.check_output(['git','--no-replace-objects','-C','source',*a])
+          def blob(b):
+              return hashlib.sha1(b'blob '+str(len(b)).encode()+b'\0'+b).hexdigest()
+          assert git('rev-parse',commit+'^{commit}').decode().strip()==commit
+          assert git('rev-parse',commit+'^{tree}').decode().strip()=='1a312a51cd87c5a00c820e0de1872663e4f2efcd'
+          p='ci/d04-strict-epub-admission-draft/'
+          pins={'prepare.py':'cf612a099ab73892e7aaf50a5a2f73adfc25f94d','StrictCopiedEPUBAdmissionChecks.swift':'4c1ffdb0fa07d0a7e457eebd72be3b027fd2041c','recipe.json':'e286447df4e91bb3108f31e01553e77f585a78fb','README.md':'74c770d749ca1feed5edb9dcee77efcf3d8db03a'}
+          for q,h in pins.items():
+              spec=commit+':'+p+q
+              assert git('rev-parse',spec).decode().strip()==h
+              assert git('cat-file','-t',h).strip()==b'blob'
+              b=git('show',spec)
+              assert blob(b)==h
+              if q!='README.md': (Path('scripts')/q).write_bytes(b)
+          compat='8f182df4169813a3aa14f458db517ccbfd580d1e'
+          assert git('rev-parse',compat+'^{commit}').decode().strip()==compat
+          assert git('rev-parse',compat+'^{tree}').decode().strip()=='cc0c7513a5964882289463148abfedecad87489f'
+          p='ci/d04-epub-linux-cookie-compat-draft/'
+          pins={'linux-compat.recipe.json':'715ca8eff2f80293895d461965bc855a90c33cd8','apply_compat.py':'49012719a50e8bdc822a7dd21af42f2199c6a501','README.md':'a712c72b5e22e029161c7e9bbb600f3fc692d44c'}
+          for q,h in pins.items():
+              spec=compat+':'+p+q
+              assert git('rev-parse',spec).decode().strip()==h
+              assert git('cat-file','-t',h).strip()==b'blob'
+              b=git('show',spec)
+              assert blob(b)==h
+              if q!='README.md': (Path('scripts')/q).write_bytes(b)
+          PY
+          printf 'STOCK_IMPORTED_SEARCH stage=PIN result=PASS fixture_inputs=4 compat_inputs=3\n'
+          stage=PREPARE
+          timeout 100s python3 -I -B scripts/prepare.py "$PWD/source" "$PWD/upstream" "$PWD/prepared" >prepare.log 2>&1
+          test "$(cat prepare.log)" = 'D04 STRICT COPIED EPUB SOURCE VERIFIED'
+          printf 'STOCK_IMPORTED_SEARCH stage=PREPARE result=PASS official_modulemaps=1 product_units=4\n'
+          stage=COMPAT
+          timeout 30s python3 -I -B scripts/apply_compat.py "$PWD/prepared" "$PWD/inputs" >compat.log 2>&1
+          test "$(cat compat.log)" = 'D04 EPUB LINUX COOKIE COMPAT SOURCE VERIFIED'
+          printf 'STOCK_IMPORTED_SEARCH stage=COMPAT result=PASS changed_upstream_files=1 original_untouched=YES\n'
+          stage=STOCK_PREP
+          timeout 25s python3 -I -B - >stock-prep.log 2>&1 <<'PY'
+          import hashlib, subprocess, shutil, json, zipfile, io
+          from pathlib import Path
+          def blob(b):
+              return hashlib.sha1(b'blob '+str(len(b)).encode()+b'\0'+b).hexdigest()
+          def git(*a):
+              return subprocess.check_output(['git','--no-replace-objects','-C','source',*a],timeout=15)
+          commit='748d3f0cff02b76acf5f1b7e16bc460be3bae278'
+          assert git('rev-parse',commit+'^{commit}').decode().strip()==commit
+          assert git('rev-parse',commit+'^{tree}').decode().strip()=='27f2874c2298f25f777443747debb75bdcd70280'
+          root=Path('resolver'); root.mkdir(mode=0o700)
+          fixture=root/'fixture'; fixture.mkdir(mode=0o700)
+          for name in ['zip-src','cz']:
+              shutil.copytree(Path('inputs')/name,root/name)
+          assert len(list(root.rglob('module.modulemap')))==1
+          assert blob((root/'zip-src/Archive+MemoryFile.swift').read_bytes())=='b0d7387bafd7caaead1e26186f9ac245eb3138c7'
+          assert blob((root/'cz/module.modulemap').read_bytes())=='9d402b04ab8921326d38cfab5d6040f4647f37da'
+          assert blob((root/'cz/shim.h').read_bytes())=='a04f44214b4cd2d636a420cab6e6eff8fd351dfd'
+          pins=json.loads(Path('inputs/upstream-pins.json').read_text())
+          assert {Path(k).name for k in pins}=={p.name for p in (root/'zip-src').iterdir()}
+          for q,h in pins.items():
+              name=Path(q).name
+              assert blob((root/'zip-src'/name).read_bytes())==('b0d7387bafd7caaead1e26186f9ac245eb3138c7' if name=='Archive+MemoryFile.swift' else h)
+          for n,h in {'ImportedBook.swift':'e757f01a711ec3d12bb3e1ad4411a9ee1a22af7d','PassageIndex.swift':'72e472042c6e72a7266eca34df66e2693b980120'}.items():
+              raw=git('show',commit+':DuoReader/'+n);assert blob(raw)==h
+              (fixture/n).write_bytes(raw)
+          # Formal caller scope is inspected, NOT compiled or simulated.
+          store=git('show',commit+':DuoReader/CollectionStore.swift')
+          assert blob(store)=='523db497f38d35e92b6376ee8553f51204928efb'
+          assert store.count(b'for item in index.volumes where item.id.utf8.count == 64 &&\n            (item.file == item.id + ".txt" || item.file == item.id + ".epub") {')==1
+          worker=git('show',commit+':DuoReader/CollectionPassages.swift')
+          assert blob(worker)=='18d0699a9d19f9b68dda86db44da8f3f61a3d088'
+          assert worker.count(b'var key: String { "owned." + digest }')==1
+          assert worker.count(b'var revision: String { "import-1:" + digest }')==1
+          for n,h in {'original.epub':'c8e00691ca849c5759e54bf655669bc09cb69057ec2c67406fe90967ab64199a','expected.json':'f126d33749e0a7e4ef5b852d3a1f68108b1234b444781c18a2b4910291a56c6e'}.items():
+              raw=(Path('inputs/fixture')/n).read_bytes();assert hashlib.sha256(raw).hexdigest()==h
+              (fixture/n).write_bytes(raw)
+          with zipfile.ZipFile(io.BytesIO((fixture/'original.epub').read_bytes())) as z:
+              assert z.testzip() is None
+          assert len(json.loads((fixture/'expected.json').read_bytes()))==16
+          PY
+          mkdir -m700 resolver/sqlite
+          cat > resolver/sqlite/module.modulemap <<'MODULE'
+          module SQLite3 [system] {
+              header "/usr/include/sqlite3.h"
+              link "sqlite3"
+              export *
+          }
+          MODULE
+          cat > resolver/fixture/search.txt <<'TXT'
+          🌙潮汐回声 潮汐回声 OrbitLantern orbitlantern
+          第二段 潮汐回声 éé CaseSensitive
+          Unicode 👩‍🚀 候鸟 "quoted"
+          TXT
+          test "$(wc -c <resolver/fixture/search.txt)" = 135
+          printf '24d294c6e77ef725346a9c1fdea0e243ddd210c882eb3f507502797e1948bc81  resolver/fixture/search.txt\n' | sha256sum -c - >txt-sha.log
+          cat > resolver/fixture/StockImportedPassageSearchChecks.swift <<'FIXTURE'
+          import Foundation
+          import SQLite3
+          
+          @main struct StockImportedPassageSearchChecks {
+              enum CheckFailure: Error { case mismatch }
+              static func main() throws {
+                  let folder=URL(fileURLWithPath:"/inputs/fixture",isDirectory:true)
+                  let txt=try Data(contentsOf:folder.appendingPathComponent("search.txt"))
+                  let epub=try Data(contentsOf:folder.appendingPathComponent("original.epub"))
+                  let expectedEPUB=try JSONDecoder().decode([String].self,from:Data(contentsOf:folder.appendingPathComponent("expected.json")))
+                  let expectedTXT=[
+                      "🌙潮汐回声 潮汐回声 OrbitLantern orbitlantern",
+                      "第二段 潮汐回声 e\u{0301}é CaseSensitive",
+                      "Unicode 👩‍🚀 候鸟 \"quoted\""
+                  ]
+                  let t=try ImportedBook.openSnapshot(txt,named:URL(fileURLWithPath:"/synthetic.txt"))
+                  let e=try ImportedBook.openSnapshot(epub,named:URL(fileURLWithPath:"/synthetic.epub"))
+                  let td="24d294c6e77ef725346a9c1fdea0e243ddd210c882eb3f507502797e1948bc81",ed="c8e00691ca849c5759e54bf655669bc09cb69057ec2c67406fe90967ab64199a"
+                  // Same key/revision spelling as stock Source. This harness does not
+                  // run CollectionStore or CollectionPassages' original-file authority.
+                  let tk="owned."+td,ek="owned."+ed,tr="import-1:"+td,er="import-1:"+ed
+                  var controls=0
+                  func check(_ ok:Bool)throws {
+                      guard ok else { throw CheckFailure.mismatch }
+                      controls+=1
+                  }
+                  func exact(_ a:[String],_ b:[String])->Bool {
+                      a.count==b.count && zip(a,b).allSatisfy { $0.0.utf8.elementsEqual($0.1.utf8) }
+                  }
+                  try check(exact(t.paragraphs,expectedTXT))
+                  try check(expectedEPUB.count==16 && exact(e.paragraphs,expectedEPUB))
+                  let dbURL=URL(fileURLWithPath:"/tmp/stock-passage-check.sqlite")
+                  guard !FileManager.default.fileExists(atPath:dbURL.path),
+                        sqlite3_compileoption_used("ENABLE_FTS5")==1 else { throw CheckFailure.mismatch }
+                  let index=try PassageIndex(file:dbURL) // actual FTS5 trigram table construction
+                  let tWrites=try index.replace(book:tk,revision:tr,paragraphs:t.paragraphs)
+                  let eWrites=try index.replace(book:ek,revision:er,paragraphs:e.paragraphs)
+                  try check(tWrites==3 && eWrites==16 && index.revisions()==[tk:tr,ek:er])
+                  func hit(_ b:String,_ r:String,_ p:Int,_ loc:Int,_ len:Int)->PassageIndex.Hit {
+                      .init(book:b,revision:r,paragraph:p,selection:NSRange(location:loc,length:len))
+                  }
+                  func expected(_ n:Int)->[PassageIndex.Hit] {
+                      let all=[hit(tk,tr,0,2,n),hit(tk,tr,1,4,n)]+(0..<16).map { hit(ek,er,$0,4,n) }
+                      return all.sorted { $0.book==$1.book ? $0.paragraph<$1.paragraph : $0.book<$1.book }
+                  }
+                  let long=try index.find("潮汐回声")
+                  try check(long==expected(4)) // first occurrence in TXT paragraph0, not a second row
+                  try check(try index.find("潮汐")==expected(2))
+                  try check(try index.find("OrbitLantern")==[hit(tk,tr,0,12,12)] &&
+                            index.find("orbitlantern")==[hit(tk,tr,0,25,12)] &&
+                            index.find("ORBITLANTERN").isEmpty)
+                  try check(try index.find("e\u{0301}")==[hit(tk,tr,1,9,2)] &&
+                            index.find("é")==[hit(tk,tr,1,11,1)])
+                  try check(try index.find("🌙")==[hit(tk,tr,0,0,2)] &&
+                            index.find("👩‍🚀")==[hit(tk,tr,2,8,5)])
+                  try check(try index.find("\"quoted\"")==[hit(tk,tr,2,17,8)])
+                  try check(try index.find("潮汐回声",limit:2)==Array(long.prefix(2)) &&
+                            index.find("  ").isEmpty && index.find("SKIP-NAV-D09").isEmpty)
+                  for row in long {
+                      let original=row.book==tk ? t.paragraphs[row.paragraph]:e.paragraphs[row.paragraph]
+                      guard try index.text(for:row).utf8.elementsEqual(original.utf8),
+                            let range=Range(row.selection,in:original),String(original[range])=="潮汐回声"
+                      else { throw CheckFailure.mismatch }
+                  }
+                  controls+=1
+                  let first=hit(tk,tr,0,2,4)
+                  let updatedRevision="import-2:"+td
+                  _=try index.replace(book:tk,revision:updatedRevision,paragraphs:t.paragraphs)
+                  do {
+                      _=try index.text(for:first)
+                      throw CheckFailure.mismatch
+                  } catch PassageIndex.Failure.invalidInput {}
+                  let fresh=try index.find("潮汐回声")
+                  try check(fresh.filter{$0.book==tk}.allSatisfy{$0.revision==updatedRevision} &&
+                            fresh.filter{$0.book==tk}.count==2 &&
+                            fresh.filter{$0.book==ek}==long.filter{$0.book==ek})
+                  try index.remove(book:tk)
+                  try check(try index.find("潮汐回声")==long.filter{$0.book==ek})
+                  guard controls==13 else { throw CheckFailure.mismatch }
+                  let v=String(cString:sqlite3_libversion())
+                  guard !v.isEmpty,v.utf8.allSatisfy({ (48...57).contains($0) || $0==46 }) else { throw CheckFailure.mismatch }
+                  print("STOCK_IMPORTED_PASSAGE_SEARCH_ONLY_OK 13 sqlite="+v)
+              }
+          }
+          FIXTURE
+          test "$(git hash-object resolver/fixture/StockImportedPassageSearchChecks.swift)" = 5757dd47a9b58c4273d03660cd2c94f0c5b25e75
+          (cd resolver/fixture; sha256sum ImportedBook.swift PassageIndex.swift StockImportedPassageSearchChecks.swift search.txt original.epub expected.json ../sqlite/module.modulemap >sha256sums)
+          test "$(find resolver/fixture -maxdepth 1 -type f | wc -l)" = 7
+          test "$(find resolver -name module.modulemap | wc -l)" = 2
+          printf 'STOCK_IMPORTED_SEARCH stage=STOCK_PREP result=PASS stock_unchanged=YES fixture_cases=13 caller_scope=SOURCE_ONLY\n'
+          stage=IMAGE
+          image=docker.io/library/swift@sha256:dea1cda968f50709f8a40d68efc84248c2402a12ec03bf2b0ca76cbafc939a39
+          timeout 160s docker pull -q "$image" >image.log 2>&1
+          stage=ISOLATED
+          timeout 270s docker run --rm -i --pull=never --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges --user "$(id -u):$(id -g)" \
+            --tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777,size=512m \
+            --mount "type=bind,src=$PWD/resolver,dst=/inputs,readonly" --workdir /inputs \
+            -e HOME=/tmp -e CLANG_MODULE_CACHE_PATH=/tmp/module-cache "$image" /bin/bash -se <<'SWIFT'
+          set -euo pipefail
+          stage=VERSION
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "STOCK_IMPORTED_SEARCH stage=%s result=FAIL\n" "$stage"; fi; exit "$rc"' EXIT
+          test "$(uname -m)" = x86_64
+          swiftc --version > /tmp/toolchain
+          grep -Eq 'Swift version 6\.4\.3([[:space:]]|$)' /tmp/toolchain
+          grep -Eq '^Target: x86_64-.*linux' /tmp/toolchain
+          printf 'STOCK_IMPORTED_SEARCH stage=VERSION swift=6.4.3 platform=linux-x86_64 result=PASS\n'
+          mkdir -m 700 /tmp/epub-modules /tmp/module-cache
+          test -r /usr/include/zlib.h
+          # Fixed first-error vocabulary only. Do not emit stderr or paths.
+          diagnostics() {
+            known=""
+            for source in /inputs/zip-src/*.swift /inputs/fixture/*.swift; do
+              test -f "$source"
+              name=${source##*/}
+              known="$known $name"
+            done
+            LC_ALL=C awk -v known="$known" '
+            BEGIN { split(known, names, / +/); for (k in names) if (names[k]!="") allowed[names[k]]=1 }
+            match($0,/[A-Za-z0-9_+.-]+\.swift:[0-9]+(:[0-9]+)?: error:/) {
+              start=RSTART; width=RLENGTH
+              loc=substr($0,start,width); sub(/: error:$/,"",loc)
+              split(loc, bits,":")
+              if (!(bits[1] in allowed) || length(bits[2])>6 || length(bits[3])>6) next
+              msg=substr($0,start+width)
+              category="OTHER"
+              if (msg ~ /value of optional type.*must be unwrapped/) category="OPTIONAL_UNWRAP"
+              else if (msg ~ /cannot convert value of type|cannot convert return expression/) category="TYPE_CONVERSION"
+              else if (msg ~ /cannot find.*in scope|has no member/) category="MISSING_SYMBOL"
+              else if (msg ~ /no such module|could not build.*module/) category="MODULE"
+              else if (msg ~ /actor-isolated|actor isolation|main actor/) category="ACTOR"
+              else if (msg ~ /ambiguous use/) category="AMBIGUOUS"
+              else if (msg ~ /extra argument|missing argument|incorrect argument label/) category="ARGUMENT"
+              key=loc " " category
+              if (!(key in seen) && printed<12) {
+                seen[key]=1; printed++
+                printf "STOCK_IMPORTED_SEARCH location=%s category=%s\n",loc,category
+              }
+            }
+            END { if (printed==0) print "STOCK_IMPORTED_SEARCH location=NONE category=UNCLASSIFIED" }
+            ' "$1"
+            LC_ALL=C awk '/error:/ {
+              msg=substr($0,index($0,"error:")+6)
+              vocabulary="a an and are as at be been before both but by can cannot command compile compiler compiling contains could definition did directory does duplicate emit empty end error executable exists expected explicit external failed failure file files find flag flags for found frontend from function has have illegal import in included includes incompatible input inputs invalid is it library libraries link linker linking location main map missing module modules multiple must name names no non not of only open option options or output outputs parse path private read requires reserved same search should source specified static supported swift target the this to too type unable undefined unexpected unknown unsupported used valid value version was were while with without write written identifier character characters twice once different executable modulemap process permission denied operation permitted argument arguments line number numbers syntax object objects symbol symbols reference references malformed available unavailable dependencies dependency language mode build building generated intermediate declare declaration top level top-level attribute actor isolation declarations package manifest visibility extension provided located given using format fatal redefinition"
+              split(vocabulary, allowed, / +/); for (k in allowed) safe[allowed[k]]=1
+              n=split(msg, words, /[[:space:]]+/); line=""; previous=""
+              for (i=1; i<=n && i<=80; i++) {
+                token=words[i]; if (token=="") continue
+                sub(/[.,:]$/,"",token)
+                nextToken=(token in safe ? token : "[redacted]")
+                if (nextToken=="[redacted]" && previous==nextToken) continue
+                needed=(line=="" ? nextToken : line " " nextToken)
+                if (length(needed)>160) break
+                line=needed; previous=nextToken
+              }
+              if (line=="") line="[redacted]"
+              printf "STOCK_IMPORTED_SEARCH error_vocab=%s\n",line
+              printed=1; exit
+            }
+            END { if (!printed) print "STOCK_IMPORTED_SEARCH error_vocab=NONE" }' "$1"
+          }
+          stage=ZIP_MODULE
+          rc=0
+          timeout 110s swiftc -swift-version 5 -module-cache-path /tmp/module-cache -parse-as-library -module-name ZIPFoundation -I /inputs/cz -Xcc -D_GNU_SOURCE=1 -emit-library -emit-module -emit-module-path /tmp/epub-modules/ZIPFoundation.swiftmodule /inputs/zip-src/*.swift -o /tmp/epub-modules/libZIPFoundation.so > /tmp/zip.log 2>&1 || rc=$?
+          if [ "$rc" -ne 0 ]; then diagnostics /tmp/zip.log; printf 'STOCK_IMPORTED_SEARCH compiler_exit=%s\n' "$rc"; exit "$rc"; fi
+          test -s /tmp/epub-modules/libZIPFoundation.so
+          test -s /tmp/epub-modules/ZIPFoundation.swiftmodule
+          printf 'STOCK_IMPORTED_SEARCH stage=ZIP_MODULE result=PASS\n'
+          stage=SHA_BEFORE
+          (cd /inputs/fixture; sha256sum -c sha256sums) >/tmp/sha-before.log 2>&1
+          printf 'STOCK_IMPORTED_SEARCH stage=SHA_BEFORE result=PASS files=7\n'
+          stage=FULL_PARSER
+          test -r /usr/include/sqlite3.h
+          rc=0
+          timeout 110s swiftc -swift-version 5 -parse-as-library -module-cache-path /tmp/module-cache -I /tmp/epub-modules -I /inputs/cz -Xcc -D_GNU_SOURCE=1 -L /tmp/epub-modules -lZIPFoundation -lz -I /inputs/sqlite -lsqlite3 /inputs/fixture/ImportedBook.swift /inputs/fixture/PassageIndex.swift /inputs/fixture/StockImportedPassageSearchChecks.swift -o /tmp/epub-check >/tmp/compile.log 2>&1 || rc=$?
+          if [ "$rc" -ne 0 ]; then diagnostics /tmp/compile.log; printf 'STOCK_IMPORTED_SEARCH compiler_exit=%s\n' "$rc"; exit "$rc"; fi
+          printf 'STOCK_IMPORTED_SEARCH stage=FULL_PARSER result=PASS\n'
+          stage=FIXTURE
+          rc=0
+          LD_LIBRARY_PATH=/tmp/epub-modules timeout 25s /tmp/epub-check >/tmp/output.log 2>/tmp/fixture.err || rc=$?
+          if [ "$rc" -ne 0 ]; then printf 'STOCK_IMPORTED_SEARCH fixture_exit=%s\n' "$rc"; exit "$rc"; fi
+          test ! -s /tmp/fixture.err
+          test "$(wc -l </tmp/output.log)" = 1
+          grep -Eq '^STOCK_IMPORTED_PASSAGE_SEARCH_ONLY_OK 13 sqlite=[0-9]+(\.[0-9]+)+$' /tmp/output.log
+          cat /tmp/output.log
+          stage=SHA_AFTER
+          (cd /inputs/fixture; sha256sum -c sha256sums) >/tmp/sha-after.log 2>&1
+          printf 'STOCK_IMPORTED_SEARCH stage=SHA_AFTER result=PASS files=7 scope=ACTUAL_STOCK_IMPORTED_PARSER_SQLITE_INDEX_ONLY CALLER_SCOPE_SOURCE_ONLY APPLE_NOT_RUN\n'
+          SWIFT
