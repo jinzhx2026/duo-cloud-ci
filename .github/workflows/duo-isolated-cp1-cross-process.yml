@@ -1,0 +1,266 @@
+name: Duo isolated CP1 stock record cross-process persistence
+on:
+  push:
+    branches: [codex/duo-cp1-cross-process-independent]
+    paths: [.github/workflows/duo-isolated-cp1-cross-process.yml]
+permissions: {}
+concurrency:
+  group: duo-isolated-cp1-cross-process
+  cancel-in-progress: false
+jobs:
+  cp1:
+    if: >-
+      github.repository == 'jinzhx2026/duo-cloud-ci' && github.event.repository.private == false &&
+      github.ref == 'refs/heads/codex/duo-cp1-cross-process-independent' && github.run_attempt == '1' &&
+      github.event.created == false && github.event.deleted == false && github.event.forced == false &&
+      github.event.before == '0c8ad985889edfef7a5e9fbc36c5da8a1d6c9c2d' && github.event.head_commit.message == 'Run isolated CP1 stock record cross-process persistence'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Compile exact stock Foundation record; verify actual separate Linux write/read processes
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          unset GH_TOKEN GITHUB_TOKEN || :
+          t=$(mktemp -d)
+          stage=PIN
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_CP1 stage=%s result=FAIL\n" "$stage"; fi; rm -rf -- "$t"; exit "$rc"' EXIT
+          cd "$t"
+          test "$(uname -m)" = x86_64
+          mkdir fixtures
+          base=https://raw.githubusercontent.com/jinzhx2026/duo-reader/1cede001a6f0767e31b81f4980e47b206ff31c60
+          verify() {
+            local name=$1 size=$2 digest=$3 blob=$4
+            test "$(wc -c < "fixtures/$name")" = "$size"
+            printf '%s  %s\n' "$digest" "fixtures/$name" | sha256sum --check --status
+            test "$(git hash-object "fixtures/$name")" = "$blob"
+          }
+          fetch() {
+            local path=$1 size=$2 digest=$3 blob=$4
+            local name=${path##*/}
+            curl --fail --silent --show-error --proto '=https' --tlsv1.2 --max-time 25 "$base/$path" --output "fixtures/$name"
+            verify "$name" "$size" "$digest" "$blob"
+          }
+          fetch DuoReader/ReadingRecord.swift 12067 40c79d5555da9e434909d1d8bac2b9c154ac77b8a302c0487e07d2e133402061 fd912b6e91bb853492c786a1d42407eb2593cd69
+          fetch DuoReader/ReaderLayout.swift 7874 bbbb19ece7feccdeda32f6e30ef46f73dc7691626114ea06693daf724d857e54 4672ad29ff316274d0978520928bb2db875239a4
+          fetch DuoReader/ReadingWindow.swift 5732 283af67148adc1935d3647b3dd2e8d05cf2cd2c711884a03e42c03f7d421a462 df8464470469fd4fa812c326450d657ce5c6f25c
+          cat > fixtures/main.swift <<'FIXTURE'
+          import Foundation
+          
+          // Synthetic-only process-boundary fixture against the real stock record
+          // methods. No synchronize/force flush, no App/UI/Apple cold-start claim.
+          let aKey = "reader.sample.synthetic-cp1-a"
+          let bKey = "owned.synthetic-cp1-b"
+          let legacyKey = "owned.synthetic-cp1-legacy"
+          let suiteName = "duo.cp1.synthetic-isolated"
+          let aPages = ["甲页开篇。", "晨光照着石桥。灯塔🌊亮起。回信。", "尾页独立书签。"]
+          let aBody = ContinuousText(aPages)
+          let aTarget = aBody.starts[1] + "晨光照着石桥。".utf16.count
+          let aPinTarget = aBody.starts[2]
+          let bQuote = "B第二段灯塔。"
+          let bRevision = "import-1:synthetic-cp1-b"
+          let legacyBytes = Data(#"{"page":2,"bookmarks":[0,2]}"#.utf8)
+          
+          struct Checks {
+              var count = 0
+              let mode: String
+              mutating func expect(_ ok: @autoclosure () -> Bool, _ name: String) {
+                  guard ok() else { print("CP1_FAIL \(mode) case=\(name)"); exit(1) }
+                  count += 1
+                  print("CP1_PASS \(mode) case=\(name)")
+              }
+          }
+          
+          func emitRaw(_ defaults: UserDefaults) {
+              // These are synthetic bytes only, compared by the enclosing private
+              // container shell; never emitted to the public job result.
+              for (tag, key) in [("A",aKey),("B",bKey),("L",legacyKey)] {
+                  guard let raw = defaults.data(forKey: key) else { print("CP1_FAIL raw-missing-\(tag)"); exit(1) }
+                  print("CP1_RAW_\(tag)=\(raw.base64EncodedString())")
+              }
+              print("CP1_RAW_LEGACY_B=\(defaults.integer(forKey: bKey + ".paragraph"))")
+              print("CP1_RAW_LEGACY_L=\(defaults.integer(forKey: legacyKey + ".paragraph"))")
+          }
+          
+          guard CommandLine.arguments.count == 2,
+                ["write","read"].contains(CommandLine.arguments[1]) else { exit(1) }
+          let mode = CommandLine.arguments[1]
+          let env = ProcessInfo.processInfo.environment
+          guard let home = env["HOME"], home.hasPrefix("/tmp/cp1-home."),
+                env["CP1_SYNTHETIC_HOME"] == home,
+                env["XDG_CONFIG_HOME"] == home + "/.config",
+                env["CFFIXED_USER_HOME"] == home,
+                let defaults = UserDefaults(suiteName: suiteName) else { exit(1) }
+          print("CP1_PID \(mode)=\(ProcessInfo.processInfo.processIdentifier)")
+          var p = Checks(mode: mode)
+          
+          if mode == "write" {
+              p.expect(defaults.data(forKey: aKey) == nil && defaults.data(forKey: bKey) == nil &&
+                       defaults.data(forKey: legacyKey) == nil, "fresh-isolated-suite-no-owner-records")
+              p.expect(defaults.object(forKey: bKey + ".paragraph") == nil &&
+                       defaults.object(forKey: legacyKey + ".paragraph") == nil, "fresh-no-legacy-keys")
+              var a = ReadingRecord()
+              a.continuous = true
+              a.flowPoints = 22
+              p.expect(aBody.resume(at: aTarget, edition: aKey, into: &a), "actual-source-resume-write")
+              guard let pin = aBody.mark(at: aPinTarget, edition: aKey) else { exit(1) }
+              a.addPassage(pin)
+              a.visit(ReadingWindow(count: aPages.count, spread: false, anchor: a.page))
+              a.toggleBookmark()
+              a.annotate(1, ReadingAnnotation(text: "CP1-A note", important: false, quote: "灯塔🌊亮起。", subject: "灯塔"))
+              var b = ReadingRecord(page: 3)
+              b.paragraphCount = 4
+              b.visit(ReadingWindow(count: 4, spread: false, anchor: b.page))
+              b.remember(1, text: bQuote, terms: ["灯塔"], verifiedRevision: bRevision, afterDwell: true)
+              b.annotate(1, ReadingAnnotation(text: "CP1-B note", important: true, quote: bQuote, subject: "灯塔"),
+                         verifiedRevision: bRevision)
+              b.toggleBookmark()
+              a.save(key: aKey, store: defaults)
+              b.save(key: bKey, store: defaults)
+              // Raw auxiliary integers analogous to the stock imported reader's
+              // legacy keys, not a claim that these two writes are atomic.
+              defaults.set(3, forKey: bKey + ".paragraph")
+              defaults.set(legacyBytes, forKey: legacyKey)
+              defaults.set(2, forKey: legacyKey + ".paragraph")
+              p.expect(ReadingRecord.load(key: aKey, count: 3, store: defaults) == a, "writer-stock-A-readback")
+              p.expect(ReadingRecord.load(key: bKey, count: 4, store: defaults) == b, "writer-stock-B-readback")
+              p.expect(defaults.data(forKey: legacyKey) == legacyBytes &&
+                       defaults.integer(forKey: bKey + ".paragraph") == 3 &&
+                       defaults.integer(forKey: legacyKey + ".paragraph") == 2, "writer-legacy-raw-readback")
+              emitRaw(defaults)
+              print("CP1_WRITE_PASS cases=\(p.count) NORMAL_EXIT_NO_FORCE_FLUSH")
+          } else {
+              // A different process: no calls to save, set, remove, synchronize or
+              // reconstruct-and-replace the records. All fields below are read-only.
+              p.expect(defaults.data(forKey: aKey) != nil && defaults.data(forKey: bKey) != nil &&
+                       defaults.data(forKey: legacyKey) != nil, "reader-three-persisted-raw-records")
+              let a = ReadingRecord.load(key: aKey, count: 3, store: defaults)
+              let b = ReadingRecord.load(key: bKey, count: 4, store: defaults)
+              let old = ReadingRecord.load(key: legacyKey, count: 3, store: defaults)
+              p.expect(a.page == 1 && a.continuous == true && a.flowPoints == 22 &&
+                       a.paragraphCount == nil, "A-current-page-mode-font")
+              guard let rawPosition = a.flowPosition,
+                    let location = try? JSONDecoder().decode(PassageLocation.self, from: rawPosition) else { exit(1) }
+              p.expect(location.edition == aKey && location.chapter == "continuous" && location.revision == "1" &&
+                       location.offset == aTarget, "A-exact-persisted-flow-position")
+              p.expect(aBody.locate(location, edition: aKey) == aTarget &&
+                       aBody.locate(location, edition: bKey) == nil, "A-source-location-owner")
+              p.expect(location.quote.hasPrefix("灯塔🌊亮起。"), "A-exact-flow-source-quote")
+              p.expect(a.passageBookmarks.count == 1 && a.passageBookmarks[0].edition == aKey &&
+                       a.passageBookmarks[0].offset == aPinTarget &&
+                       aBody.locate(a.passageBookmarks[0], edition: aKey) == aPinTarget, "A-independent-passage-pin")
+              p.expect(a.seen == [1] && a.bookmarks == [1] && a.importantNotes.isEmpty, "A-visit-and-bookmark")
+              p.expect(a.notes.count == 1 && a.notes[1]?.text == "CP1-A note" &&
+                       a.notes[1]?.quote == "灯塔🌊亮起。" && a.notes[1]?.important == false, "A-note-exact")
+              p.expect(a.extracts == nil, "A-no-imported-extracts")
+              p.expect(b.page == 3 && b.paragraphCount == 4 && b.continuous == nil &&
+                       b.flowPoints == nil && b.flowPosition == nil, "B-current-page-and-legacy-mode-nil")
+              p.expect(b.seen == [3] && b.bookmarks == [3] && b.passageBookmarks.isEmpty &&
+                       b.importantNotes == [1], "B-visit-and-mark-independent")
+              p.expect(b.notes.count == 1 && b.notes[1]?.text == "CP1-B note" &&
+                       b.notes[1]?.quote == bQuote && b.notes[1]?.important == true, "B-note-exact")
+              p.expect(b.notes[1]?.capturedRevision == bRevision &&
+                       b.notes[1]?.evidenceTerms == ["灯塔"], "B-note-provenance")
+              p.expect(b.extracts?.count == 1 && b.extracts?.first?.index == 1 &&
+                       b.extracts?.first?.text == bQuote && b.extracts?.first?.capturedRevision == bRevision &&
+                       b.extracts?.first?.dwellRevision == bRevision, "B-extract-dwell")
+              p.expect(defaults.object(forKey: aKey + ".paragraph") == nil &&
+                       defaults.object(forKey: bKey + ".paragraph") != nil &&
+                       defaults.integer(forKey: bKey + ".paragraph") == 3, "B-legacy-index-independent")
+              p.expect(defaults.data(forKey: legacyKey) == legacyBytes &&
+                       defaults.integer(forKey: legacyKey + ".paragraph") == 2, "legacy-raw-bytes-and-index")
+              p.expect(old.page == 2 && old.bookmarks == [0,2] && old.seen.isEmpty &&
+                       old.continuous == nil && old.flowPoints == nil &&
+                       old.flowPosition == nil && old.paragraphCount == nil &&
+                       old.notes.isEmpty && old.passageBookmarks.isEmpty, "legacy-decoded-with-optional-nil")
+              p.expect(ReadingRecord.load(key: "owned.synthetic-cp1-unknown", count: 4, store: defaults) == ReadingRecord(),
+                       "unknown-owner-no-record")
+              emitRaw(defaults)
+              print("CP1_READ_PASS cases=\(p.count) SEPARATE_LINUX_PROCESS APPLE_NOT_RUN")
+          }
+          FIXTURE
+          verify main.swift 8008 072fa4cc9bd77ad77640fe0734d66048c31c7a1dd64c806bcc7c6caa76f4e38d 358f72af04fda46695b356ddfe585cb380457d00
+          test "$(find fixtures -type f | wc -l)" = 4
+          printf 'DUO_CP1 stage=STOCK_PIN result=PASS compile_units=4 stock_exact=YES synthetic_only=YES\n'
+          stage=IMAGE
+          image=docker.io/library/swift@sha256:dea1cda968f50709f8a40d68efc84248c2402a12ec03bf2b0ca76cbafc939a39
+          timeout 160s docker pull -q "$image" >image.log 2>&1
+          stage=ISOLATED
+          timeout 260s docker run --rm -i --pull=never --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges --user "$(id -u):$(id -g)" \
+            --tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777,size=512m \
+            --mount "type=bind,src=$PWD/fixtures,dst=/fixtures,readonly" --workdir /fixtures \
+            -e HOME=/tmp -e XDG_CONFIG_HOME=/tmp -e CLANG_MODULE_CACHE_PATH=/tmp/module-cache "$image" /bin/bash -se <<'SWIFT'
+          set -euo pipefail
+          stage=VERSION
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_CP1 stage=%s result=FAIL\n" "$stage"; fi; exit "$rc"' EXIT
+          test "$(uname -m)" = x86_64
+          swiftc --version > /tmp/toolchain
+          grep -Eq 'Swift version 6\.4\.3([[:space:]]|$)' /tmp/toolchain
+          grep -Eq '^Target: x86_64-.*linux' /tmp/toolchain
+          printf 'DUO_CP1 stage=VERSION swift=6.4.3 platform=linux-x86_64 result=PASS\n'
+          stage=COMPILE
+          rc=0
+          timeout 110s swiftc -swift-version 5 -module-cache-path /tmp/module-cache ReadingRecord.swift ReaderLayout.swift ReadingWindow.swift main.swift -o /tmp/cp1-fixture >/tmp/compile.log 2>&1 || rc=$?
+          if [ "$rc" -ne 0 ]; then
+            grep -Eo '(ReadingRecord|ReaderLayout|ReadingWindow|main)\.swift:[0-9]+:[0-9]+: (error|warning)' /tmp/compile.log | sort -u | head -12 || :
+            printf 'DUO_CP1 compile_exit=%s\n' "$rc"
+            exit "$rc"
+          fi
+          printf 'DUO_CP1 stage=COMPILE result=PASS\n'
+          stage=ISOLATED_HOME
+          export HOME=$(mktemp -d /tmp/cp1-home.XXXXXX)
+          export XDG_CONFIG_HOME="$HOME/.config"
+          export CFFIXED_USER_HOME="$HOME"
+          export CP1_SYNTHETIC_HOME="$HOME"
+          mkdir -m 700 "$XDG_CONFIG_HOME"
+          test "$(find "$HOME" -type f | wc -l)" = 0
+          ulimit -c 0 || :
+          stage=WRITER
+          /tmp/cp1-fixture write > /tmp/cp1-write.log 2>&1 &
+          writer=$!
+          rc=0
+          wait "$writer" || rc=$?
+          if [ "$rc" -ne 0 ]; then
+            grep -E '^CP1_FAIL (write|raw-missing-)[A-Za-z0-9 -]*( case=[A-Za-z0-9-]+)?$' /tmp/cp1-write.log | head -8 || :
+            printf 'DUO_CP1 writer_exit=%s\n' "$rc"
+            exit "$rc"
+          fi
+          test "$(grep -c "^CP1_PID write=$writer$" /tmp/cp1-write.log)" = 1
+          test "$(grep -c '^CP1_PASS write case=' /tmp/cp1-write.log)" = 6
+          test "$(grep -c '^CP1_RAW_' /tmp/cp1-write.log)" = 5
+          test "$(tail -n1 /tmp/cp1-write.log)" = 'CP1_WRITE_PASS cases=6 NORMAL_EXIT_NO_FORCE_FLUSH'
+          if kill -0 "$writer" 2>/dev/null; then printf 'DUO_CP1 stage=WRITER result=FAIL old_pid_still_live\n'; exit 1; fi
+          printf 'DUO_CP1 stage=WRITER result=PASS writer_pid=%s normal_exit=YES no_force_flush=YES\n' "$writer"
+          find "$HOME" -type f -print0 | sort -z | xargs -0 -r sha256sum > /tmp/cp1-home-before.sha
+          home_files=$(wc -l < /tmp/cp1-home-before.sha)
+          stage=READER
+          /tmp/cp1-fixture read > /tmp/cp1-read.log 2>&1 &
+          reader=$!
+          rc=0
+          wait "$reader" || rc=$?
+          test "$writer" != "$reader"
+          if [ "$rc" -ne 0 ]; then
+            grep -E '^CP1_FAIL (read|raw-missing-)[A-Za-z0-9 -]*( case=[A-Za-z0-9-]+)?$' /tmp/cp1-read.log | head -8 || :
+            printf 'DUO_CP1 reader_exit=%s writer_pid=%s reader_pid=%s\n' "$rc" "$writer" "$reader"
+            exit "$rc"
+          fi
+          test "$(grep -c "^CP1_PID read=$reader$" /tmp/cp1-read.log)" = 1
+          test "$(grep -c '^CP1_PASS read case=' /tmp/cp1-read.log)" = 18
+          test "$(grep -c '^CP1_RAW_' /tmp/cp1-read.log)" = 5
+          test "$(tail -n1 /tmp/cp1-read.log)" = 'CP1_READ_PASS cases=18 SEPARATE_LINUX_PROCESS APPLE_NOT_RUN'
+          stage=RAW_READBACK
+          grep '^CP1_RAW_' /tmp/cp1-write.log > /tmp/cp1-writer-raw
+          grep '^CP1_RAW_' /tmp/cp1-read.log > /tmp/cp1-reader-raw
+          cmp -s /tmp/cp1-writer-raw /tmp/cp1-reader-raw
+          printf 'DUO_CP1 stage=RAW_READBACK result=PASS exact_raw_owner_records=3 legacy_integers=2\n'
+          stage=HOME_READBACK
+          test "$home_files" -gt 0
+          find "$HOME" -type f -print0 | sort -z | xargs -0 -r sha256sum > /tmp/cp1-home-after.sha
+          cmp -s /tmp/cp1-home-before.sha /tmp/cp1-home-after.sha
+          printf 'DUO_CP1 stage=HOME_READBACK result=PASS synthetic_files=%s unchanged=YES\n' "$home_files"
+          grep -E '^CP1_PASS (write|read) case=[A-Za-z0-9-]+$' /tmp/cp1-write.log /tmp/cp1-read.log | sed -E 's#^/tmp/cp1-(write|read)\.log:##'
+          printf 'CP1_FIXTURE_PASS writer=6 reader=18 STOCK_LINUX_PROCESS_BOUNDARY_ONLY APPLE_NOT_RUN\n'
+          printf 'DUO_CP1 stage=FIXTURE result=PASS writer_pid=%s reader_pid=%s distinct=YES scope=STOCK_RECORD_SYNTHETIC_SEPARATE_LINUX_PROCESS_ONLY APPLE_NOT_RUN\n' "$writer" "$reader"
+          SWIFT
