@@ -1,0 +1,360 @@
+name: Duo isolated EPUB repeat occurrence anchor regression
+on:
+  push:
+    branches: [codex/duo-epub-repeat-anchor-independent]
+    paths: [.github/workflows/duo-isolated-epub-repeat-anchor.yml]
+permissions: {}
+concurrency:
+  group: duo-isolated-epub-repeat-anchor
+  cancel-in-progress: false
+jobs:
+  repeated-anchor:
+    if: >-
+      github.repository == 'jinzhx2026/duo-cloud-ci' && github.event.repository.private == false &&
+      github.ref == 'refs/heads/codex/duo-epub-repeat-anchor-independent' && github.run_attempt == '1' &&
+      github.event.created == false && github.event.deleted == false && github.event.forced == false &&
+      github.event.before == '0c8ad985889edfef7a5e9fbc36c5da8a1d6c9c2d' && github.event.head_commit.message == 'Run isolated EPUB repeat occurrence anchor regression'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Build official pinned ZIPFoundation plus exact stock parser, record and graph
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          unset GH_TOKEN GITHUB_TOKEN || :
+          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+          t=$(mktemp -d)
+          stage=FETCH
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_RA1 stage=%s result=FAIL\n" "$stage"; fi; rm -rf -- "$t"; exit "$rc"' EXIT
+          cd "$t"
+          test "$(uname -m)" = x86_64
+          git init -q source
+          timeout 80s git -C source -c credential.helper= fetch -q --no-tags --depth=1 https://github.com/jinzhx2026/duo-reader.git 0246f744fd5b1be967f16a7f12580e1fd24ab4c7 5442197b82411cfd2385ca0fa7840f3857349dd3 8f182df4169813a3aa14f458db517ccbfd580d1e 748d3f0cff02b76acf5f1b7e16bc460be3bae278 1cede001a6f0767e31b81f4980e47b206ff31c60 >fetch.log 2>&1
+          stage=DEPENDENCY
+          git init -q upstream
+          timeout 80s git -C upstream -c credential.helper= fetch -q --no-tags --depth=1 https://github.com/weichsel/ZIPFoundation.git refs/tags/0.9.19 >dependency.log 2>&1
+          test "$(git --no-replace-objects -C upstream rev-parse 'FETCH_HEAD^{commit}')" = 02b6abe5f6eef7e3cbd5f247c5cc24e246efcfe0
+          test "$(git --no-replace-objects -C upstream rev-parse 'FETCH_HEAD^{tree}')" = c9636773a59ac51af7aa84f4ec18f050f716a56a
+          printf 'DUO_RA1 stage=DEPENDENCY result=PASS version=0.9.19\n'
+          mkdir scripts
+          stage=PIN
+          timeout 25s python3 -I -B - >pin.log 2>&1 <<'PY'
+          from pathlib import Path
+          import hashlib,subprocess
+          commit='0246f744fd5b1be967f16a7f12580e1fd24ab4c7'
+          def git(*a):
+              return subprocess.check_output(['git','--no-replace-objects','-C','source',*a])
+          def blob(b):
+              return hashlib.sha1(b'blob '+str(len(b)).encode()+b'\0'+b).hexdigest()
+          assert git('rev-parse',commit+'^{commit}').decode().strip()==commit
+          assert git('rev-parse',commit+'^{tree}').decode().strip()=='1a312a51cd87c5a00c820e0de1872663e4f2efcd'
+          p='ci/d04-strict-epub-admission-draft/'
+          pins={'prepare.py':'cf612a099ab73892e7aaf50a5a2f73adfc25f94d','StrictCopiedEPUBAdmissionChecks.swift':'4c1ffdb0fa07d0a7e457eebd72be3b027fd2041c','recipe.json':'e286447df4e91bb3108f31e01553e77f585a78fb','README.md':'74c770d749ca1feed5edb9dcee77efcf3d8db03a'}
+          for q,h in pins.items():
+              spec=commit+':'+p+q
+              assert git('rev-parse',spec).decode().strip()==h
+              assert git('cat-file','-t',h).strip()==b'blob'
+              b=git('show',spec)
+              assert blob(b)==h
+              if q!='README.md': (Path('scripts')/q).write_bytes(b)
+          compat='8f182df4169813a3aa14f458db517ccbfd580d1e'
+          assert git('rev-parse',compat+'^{commit}').decode().strip()==compat
+          assert git('rev-parse',compat+'^{tree}').decode().strip()=='cc0c7513a5964882289463148abfedecad87489f'
+          p='ci/d04-epub-linux-cookie-compat-draft/'
+          pins={'linux-compat.recipe.json':'715ca8eff2f80293895d461965bc855a90c33cd8','apply_compat.py':'49012719a50e8bdc822a7dd21af42f2199c6a501','README.md':'a712c72b5e22e029161c7e9bbb600f3fc692d44c'}
+          for q,h in pins.items():
+              spec=compat+':'+p+q
+              assert git('rev-parse',spec).decode().strip()==h
+              assert git('cat-file','-t',h).strip()==b'blob'
+              b=git('show',spec)
+              assert blob(b)==h
+              if q!='README.md': (Path('scripts')/q).write_bytes(b)
+          PY
+          printf 'DUO_RA1 stage=PIN result=PASS fixture_inputs=4 compat_inputs=3\n'
+          stage=PREPARE
+          timeout 100s python3 -I -B scripts/prepare.py "$PWD/source" "$PWD/upstream" "$PWD/prepared" >prepare.log 2>&1
+          test "$(cat prepare.log)" = 'D04 STRICT COPIED EPUB SOURCE VERIFIED'
+          printf 'DUO_RA1 stage=PREPARE result=PASS official_modulemaps=1 product_units=4\n'
+          stage=COMPAT
+          timeout 30s python3 -I -B scripts/apply_compat.py "$PWD/prepared" "$PWD/inputs" >compat.log 2>&1
+          test "$(cat compat.log)" = 'D04 EPUB LINUX COOKIE COMPAT SOURCE VERIFIED'
+          printf 'DUO_RA1 stage=COMPAT result=PASS changed_upstream_files=1 original_untouched=YES\n'
+          stage=STOCK_PREP
+          timeout 25s python3 -I -B - >stock-prep.log 2>&1 <<'PY'
+          import subprocess, shutil
+          
+          import copy,hashlib,io,json,zipfile
+          from pathlib import Path
+          def generate(original, expected, out):
+              assert len(original)==5481 and hashlib.sha256(original).hexdigest()=="c8e00691ca849c5759e54bf655669bc09cb69057ec2c67406fe90967ab64199a"
+              assert len(json.loads(expected))==16
+              copies={"original.epub":original,"expected.json":expected}
+              anchor=b'<item id="second" href="b.xhtml" media-type="application/xhtml+xml"/>'
+              variants={"same.epub":b"a.xhtml"}
+              with zipfile.ZipFile(io.BytesIO(original)) as z:
+                  assert z.testzip() is None
+                  names=z.namelist()
+                  assert names==["mimetype","META-INF/container.xml","OPS/book.opf","OPS/b.xhtml","OPS/nav.xhtml","OPS/a.xhtml"]
+                  for name,href in variants.items():
+                      buf=io.BytesIO()
+                      with zipfile.ZipFile(buf,"w",compression=zipfile.ZIP_STORED,allowZip64=False) as dest:
+                          for info in z.infolist():
+                              raw=z.read(info)
+                              if info.filename=="OPS/book.opf":
+                                  assert raw.count(anchor)==1
+                                  raw=raw.replace(anchor,anchor.replace(b"b.xhtml",href),1)
+                              dest.writestr(copy.copy(info),raw)
+                      copies[name]=buf.getvalue()
+                      with zipfile.ZipFile(io.BytesIO(copies[name])) as changed:
+                          assert changed.namelist()==names and changed.testzip() is None
+                          assert all(changed.read(n)==z.read(n) for n in names if n!="OPS/book.opf")
+                          assert changed.read("OPS/book.opf")!=z.read("OPS/book.opf")
+              for name,raw in copies.items():
+                  (out/name).write_bytes(raw)
+              return {name:hashlib.sha256(raw).hexdigest() for name,raw in sorted(copies.items())}
+          
+          def blob(b):
+              return hashlib.sha1(b'blob '+str(len(b)).encode()+b'\0'+b).hexdigest()
+          def git(*a):
+              return subprocess.check_output(['git','--no-replace-objects','-C','source',*a],timeout=15)
+          commit='748d3f0cff02b76acf5f1b7e16bc460be3bae278'
+          assert git('rev-parse',commit+'^{commit}').decode().strip()==commit
+          assert git('rev-parse',commit+'^{tree}').decode().strip()=='27f2874c2298f25f777443747debb75bdcd70280'
+          stock=git('show',commit+':DuoReader/ImportedBook.swift')
+          assert blob(stock)=='e757f01a711ec3d12bb3e1ad4411a9ee1a22af7d' and hashlib.sha256(stock).hexdigest()=='b5c0eb8dcead9bd572595e24e7f2949d9426da6d5403a87cd9fffdb5b00abd0f'
+          root=Path('resolver'); root.mkdir(mode=0o700)
+          fixture=root/'fixture'; fixture.mkdir(mode=0o700)
+          for name in ['zip-src','cz']:
+              shutil.copytree(Path('inputs')/name,root/name)
+          assert len(list(root.rglob('module.modulemap')))==1
+          assert blob((root/'zip-src/Archive+MemoryFile.swift').read_bytes())=='b0d7387bafd7caaead1e26186f9ac245eb3138c7'
+          assert blob((root/'cz/module.modulemap').read_bytes())=='9d402b04ab8921326d38cfab5d6040f4647f37da'
+          assert blob((root/'cz/shim.h').read_bytes())=='a04f44214b4cd2d636a420cab6e6eff8fd351dfd'
+          pins=json.loads(Path('inputs/upstream-pins.json').read_text())
+          assert {Path(k).name for k in pins}=={p.name for p in (root/'zip-src').iterdir()}
+          for q,h in pins.items():
+              name=Path(q).name
+              assert blob((root/'zip-src'/name).read_bytes())==('b0d7387bafd7caaead1e26186f9ac245eb3138c7' if name=='Archive+MemoryFile.swift' else h)
+          (fixture/'ImportedBook.swift').write_bytes(stock)
+          formal='1cede001a6f0767e31b81f4980e47b206ff31c60'
+          assert git('rev-parse',formal+'^{commit}').decode().strip()==formal
+          assert git('show',formal+':DuoReader/ImportedBook.swift')==stock
+          unit_pins={
+              'ReadingRecord.swift':('fd912b6e91bb853492c786a1d42407eb2593cd69','40c79d5555da9e434909d1d8bac2b9c154ac77b8a302c0487e07d2e133402061'),
+              'ReaderLayout.swift':('4672ad29ff316274d0978520928bb2db875239a4','bbbb19ece7feccdeda32f6e30ef46f73dc7691626114ea06693daf724d857e54'),
+              'ReadingWindow.swift':('df8464470469fd4fa812c326450d657ce5c6f25c','283af67148adc1935d3647b3dd2e8d05cf2cd2c711884a03e42c03f7d421a462'),
+              'KnowledgeMap.swift':('5b6ac368dc28c10bb3920a035b4a8bccd64c520d','ad7b7358975323ad6112708fa11fbe97949d771b8bdad82bba44912d4732dfa1'),
+              'LibraryTexts.swift':('a23da62f5e8fdc6b1e89899b8347fa7d6cf6dcd4','051c91a158f081d937e6cc469901e6a2d9dc8fd9f53d8cadcbcf7e64bb4385d8')
+          }
+          for name,(git_pin,sha_pin) in unit_pins.items():
+              raw=git('show',formal+':DuoReader/'+name)
+              assert blob(raw)==git_pin and hashlib.sha256(raw).hexdigest()==sha_pin
+              (fixture/name).write_bytes(raw)
+          hashes=generate((Path('inputs/fixture/original.epub')).read_bytes(),(Path('inputs/fixture/expected.json')).read_bytes(),fixture)
+          assert hashes=={"expected.json":"f126d33749e0a7e4ef5b852d3a1f68108b1234b444781c18a2b4910291a56c6e","original.epub":"c8e00691ca849c5759e54bf655669bc09cb69057ec2c67406fe90967ab64199a","same.epub":"181b7890d66ef0e0f120f2e64a988718ea2180b8463abb1b445c76d9dbf45adf"}
+          PY
+          cat > resolver/fixture/RepeatedEPUBAnchorFixture.swift <<'FIXTURE'
+          import Foundation
+          
+          @main struct RepeatedEPUBAnchorFixture {
+              static var checks = 0
+              static func expect(_ value: @autoclosure () -> Bool, _ name: String) {
+                  guard value() else {
+                      print("RA1_FAIL case=\(name)")
+                      exit(1)
+                  }
+                  checks += 1
+                  print("RA1_PASS case=\(name)")
+              }
+              static func main() throws {
+                  guard CommandLine.arguments.count == 2 else { exit(1) }
+                  let fixture = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
+                  let expected = try JSONDecoder().decode([String].self,
+                      from: Data(contentsOf: fixture.appendingPathComponent("expected.json")))
+                  let bytes = try Data(contentsOf: fixture.appendingPathComponent("same.epub"))
+                  let parsed = try ImportedBook.openSnapshot(bytes, named: URL(fileURLWithPath: "/synthetic-only.epub"))
+                  let rows = parsed.paragraphs
+                  let left = 2, right = 10
+                  let digest = "181b7890d66ef0e0f120f2e64a988718ea2180b8463abb1b445c76d9dbf45adf"
+                  let key = "owned." + digest
+                  let revision = "import-1:" + digest
+                  expect(expected.count == 16 && rows.count == 16, "parsed-repeat-retains-both-occurrences")
+                  expect(rows.enumerated().allSatisfy { i, value in value.utf8.elementsEqual(expected[i % 8].utf8) },
+                         "same-resource-actual-two-spine-occurrences")
+                  expect(rows[left].utf8.elementsEqual(rows[right].utf8) &&
+                         !rows[left].utf8.elementsEqual(rows[left + 1].utf8), "identical-literal-distinct-paragraph-indices")
+                  let quote = rows[left]
+                  expect(quote.contains("灯塔") && quote.contains("石桥"), "actual-source-evidence-token")
+                  var record = ReadingRecord(page: left)
+                  record.paragraphCount = rows.count
+                  record.visit(ReadingWindow(count: rows.count, spread: false, anchor: left))
+                  record.remember(left, text: quote, terms: ["灯塔", "石桥"], verifiedRevision: revision, afterDwell: true)
+                  record.page = right
+                  record.remember(right, text: rows[right], terms: ["灯塔", "石桥"], verifiedRevision: revision, afterDwell: false)
+                  expect(record.extracts?.map(\.index) == [left, right], "repeat-extract-not-dedup-by-text")
+                  expect(record.extracts?.first(where: { $0.index == left })?.dwellRevision == revision &&
+                         record.extracts?.first(where: { $0.index == right })?.dwellRevision == nil, "dwell-provenance-occurrence-local")
+                  expect(record.extracts?.allSatisfy { $0.capturedRevision == revision } == true, "same-owner-revision-both-extracts")
+                  record.annotate(left, ReadingAnnotation(text: "first occurrence", important: false, quote: quote, subject: "灯塔"),
+                                  verifiedRevision: revision)
+                  record.annotate(right, ReadingAnnotation(text: "second occurrence", important: true, quote: rows[right], subject: "灯塔"),
+                                  verifiedRevision: revision)
+                  record.toggleBookmark()
+                  expect(record.notes.count == 2 && record.notes[left]?.text == "first occurrence" &&
+                         record.notes[right]?.text == "second occurrence", "independent-note-bodies")
+                  expect(record.importantNotes == [right] && record.bookmarks == [right], "only-second-marked")
+                  expect(record.notes[left]?.capturedRevision == revision && record.notes[right]?.capturedRevision == revision,
+                         "same-exact-revision-distinct-note-indices")
+                  expect(record.notes[left]?.quote == record.notes[right]?.quote, "identical-quote-not-note-identity")
+                  expect(record.page == right && record.seen == [left], "selected-index-distinct-from-first-visit")
+                  // True Foundation same-process synthetic record storage, NOT a cold
+                  // process or SwiftUI restoration of the legacy .paragraph setting.
+                  let suite = "duo.ra1." + UUID().uuidString
+                  guard let defaults = UserDefaults(suiteName: suite) else { exit(1) }
+                  defer { defaults.removePersistentDomain(forName: suite) }
+                  record.save(key: key, store: defaults)
+                  var loaded = ReadingRecord.load(key: key, count: rows.count, store: defaults)
+                  expect(loaded == record && loaded.page == right, "record-readback-second-occurrence")
+                  expect(ReadingRecord.load(key: "owned.other-synthetic", count: rows.count, store: defaults) == ReadingRecord(),
+                         "different-owner-no-record")
+                  guard let source = ReadingSource.imported(key: key, title: parsed.publicationTitle ?? "",
+                                                             record: loaded, vocabulary: ["灯塔", "石桥"]) else { exit(1) }
+                  expect(source.paragraphIDs == [left, right] && source.text.pages.count == 2, "imported-source-distinct-paragraph-ids")
+                  expect(source.text.pages.allSatisfy { $0.utf8.elementsEqual(quote.utf8) }, "graph-source-preserves-identical-literal")
+                  var graph = KnowledgeMap([source])
+                  let ids: Set<String> = [key + "#2", key + "#10"]
+                  expect(Set(graph.passages.map(\.id)) == ids && graph.passages.count == 2, "graph-passage-address-owner-plus-index")
+                  guard let topic = graph.index.first(where: { $0.name == "灯塔" }) else { exit(1) }
+                  expect(Set(topic.sources.map(\.id)) == ids && topic.sources.count == 2 &&
+                         topic.bookCount == 1 && !topic.crossesBooks, "one-book-two-distinct-topic-sources")
+                  expect(graph.notes.count == 2 &&
+                         graph.notes.first(where: { $0.address.page == left })?.note == "first occurrence" &&
+                         graph.notes.first(where: { $0.address.page == right })?.note == "second occurrence",
+                         "graph-notes-bound-to-occurrence")
+                  graph.focus(on: "灯塔")
+                  expect(Set(graph.topics.first?.sources.map(\.id) ?? []) == ids, "topic-focus-retains-both-addresses")
+                  loaded.remember(right, text: rows[right], terms: ["灯塔", "石桥"], verifiedRevision: revision, afterDwell: true)
+                  expect(loaded.extracts?.first(where: { $0.index == left })?.dwellRevision == revision &&
+                         loaded.extracts?.first(where: { $0.index == right })?.dwellRevision == revision,
+                         "second-dwell-does-not-delete-first")
+                  let secondNote = loaded.notes[right]
+                  loaded.annotate(left, ReadingAnnotation(text: "", important: false, quote: quote, subject: "灯塔"))
+                  expect(loaded.notes[left] == nil && loaded.notes[right] == secondNote &&
+                         loaded.importantNotes == [right] && loaded.bookmarks == [right] && loaded.page == right,
+                         "delete-first-note-does-not-mutate-second-record")
+                  loaded.save(key: key, store: defaults)
+                  let after = ReadingRecord.load(key: key, count: rows.count, store: defaults)
+                  expect(after == loaded && after.extracts?.count == 2, "both-extracts-survive-note-deletion-and-readback")
+                  guard let afterSource = ReadingSource.imported(key: key, title: source.title, record: after, vocabulary: ["灯塔", "石桥"]) else { exit(1) }
+                  let afterGraph = KnowledgeMap([afterSource])
+                  expect(Set(afterGraph.passages.map(\.id)) == ids && afterGraph.notes.map(\.id) == [key+"#10"],
+                         "delete-note-not-reading-occurrence")
+                  print("RA1_FIXTURE_PASS cases=\(checks) STOCK_PARSER_RECORD_GRAPH_ONLY APPLE_NOT_RUN")
+              }
+          }
+          FIXTURE
+          test "$(git hash-object resolver/fixture/RepeatedEPUBAnchorFixture.swift)" = 595beb2b5b34650e45f6cac99654046bcec4d794
+          test "$(sha256sum resolver/fixture/RepeatedEPUBAnchorFixture.swift | cut -d' ' -f1)" = 61f62f8fef1c70236899551718c2da6465a78e411bf669781c1231496dccd477
+          (cd resolver/fixture; sha256sum *.swift *.epub expected.json >sha256sums)
+          test "$(find resolver/fixture -maxdepth 1 -type f | wc -l)" = 11
+          printf 'DUO_RA1 stage=STOCK_PREP result=PASS stock_unchanged=YES compile_units=6 synthetic_repeat=YES fixture_cases=24\n'
+          stage=IMAGE
+          image=docker.io/library/swift@sha256:dea1cda968f50709f8a40d68efc84248c2402a12ec03bf2b0ca76cbafc939a39
+          timeout 160s docker pull -q "$image" >image.log 2>&1
+          stage=ISOLATED
+          timeout 270s docker run --rm -i --pull=never --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges --user "$(id -u):$(id -g)" \
+            --tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777,size=512m \
+            --mount "type=bind,src=$PWD/resolver,dst=/inputs,readonly" --workdir /inputs \
+            -e HOME=/tmp -e CLANG_MODULE_CACHE_PATH=/tmp/module-cache "$image" /bin/bash -se <<'SWIFT'
+          set -euo pipefail
+          stage=VERSION
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_RA1 stage=%s result=FAIL\n" "$stage"; fi; exit "$rc"' EXIT
+          test "$(uname -m)" = x86_64
+          swiftc --version > /tmp/toolchain
+          grep -Eq 'Swift version 6\.4\.3([[:space:]]|$)' /tmp/toolchain
+          grep -Eq '^Target: x86_64-.*linux' /tmp/toolchain
+          printf 'DUO_RA1 stage=VERSION swift=6.4.3 platform=linux-x86_64 result=PASS\n'
+          mkdir -m 700 /tmp/epub-modules /tmp/module-cache
+          test -r /usr/include/zlib.h
+          # Fixed first-error vocabulary only. Do not emit stderr or paths.
+          diagnostics() {
+            known=""
+            for source in /inputs/zip-src/*.swift /inputs/fixture/*.swift; do
+              test -f "$source"
+              name=${source##*/}
+              known="$known $name"
+            done
+            LC_ALL=C awk -v known="$known" '
+            BEGIN { split(known, names, / +/); for (k in names) if (names[k]!="") allowed[names[k]]=1 }
+            match($0,/[A-Za-z0-9_+.-]+\.swift:[0-9]+(:[0-9]+)?: error:/) {
+              start=RSTART; width=RLENGTH
+              loc=substr($0,start,width); sub(/: error:$/,"",loc)
+              split(loc, bits,":")
+              if (!(bits[1] in allowed) || length(bits[2])>6 || length(bits[3])>6) next
+              msg=substr($0,start+width)
+              category="OTHER"
+              if (msg ~ /value of optional type.*must be unwrapped/) category="OPTIONAL_UNWRAP"
+              else if (msg ~ /cannot convert value of type|cannot convert return expression/) category="TYPE_CONVERSION"
+              else if (msg ~ /cannot find.*in scope|has no member/) category="MISSING_SYMBOL"
+              else if (msg ~ /no such module|could not build.*module/) category="MODULE"
+              else if (msg ~ /actor-isolated|actor isolation|main actor/) category="ACTOR"
+              else if (msg ~ /ambiguous use/) category="AMBIGUOUS"
+              else if (msg ~ /extra argument|missing argument|incorrect argument label/) category="ARGUMENT"
+              key=loc " " category
+              if (!(key in seen) && printed<12) {
+                seen[key]=1; printed++
+                printf "DUO_RA1 location=%s category=%s\n",loc,category
+              }
+            }
+            END { if (printed==0) print "DUO_RA1 location=NONE category=UNCLASSIFIED" }
+            ' "$1"
+            LC_ALL=C awk '/error:/ {
+              msg=substr($0,index($0,"error:")+6)
+              vocabulary="a an and are as at be been before both but by can cannot command compile compiler compiling contains could definition did directory does duplicate emit empty end error executable exists expected explicit external failed failure file files find flag flags for found frontend from function has have illegal import in included includes incompatible input inputs invalid is it library libraries link linker linking location main map missing module modules multiple must name names no non not of only open option options or output outputs parse path private read requires reserved same search should source specified static supported swift target the this to too type unable undefined unexpected unknown unsupported used valid value version was were while with without write written identifier character characters twice once different executable modulemap process permission denied operation permitted argument arguments line number numbers syntax object objects symbol symbols reference references malformed available unavailable dependencies dependency language mode build building generated intermediate declare declaration top level top-level attribute actor isolation declarations package manifest visibility extension provided located given using format fatal redefinition"
+              split(vocabulary, allowed, / +/); for (k in allowed) safe[allowed[k]]=1
+              n=split(msg, words, /[[:space:]]+/); line=""; previous=""
+              for (i=1; i<=n && i<=80; i++) {
+                token=words[i]; if (token=="") continue
+                sub(/[.,:]$/,"",token)
+                nextToken=(token in safe ? token : "[redacted]")
+                if (nextToken=="[redacted]" && previous==nextToken) continue
+                needed=(line=="" ? nextToken : line " " nextToken)
+                if (length(needed)>160) break
+                line=needed; previous=nextToken
+              }
+              if (line=="") line="[redacted]"
+              printf "DUO_RA1 error_vocab=%s\n",line
+              printed=1; exit
+            }
+            END { if (!printed) print "DUO_RA1 error_vocab=NONE" }' "$1"
+          }
+          stage=ZIP_MODULE
+          rc=0
+          timeout 110s swiftc -swift-version 5 -module-cache-path /tmp/module-cache -parse-as-library -module-name ZIPFoundation -I /inputs/cz -Xcc -D_GNU_SOURCE=1 -emit-library -emit-module -emit-module-path /tmp/epub-modules/ZIPFoundation.swiftmodule /inputs/zip-src/*.swift -o /tmp/epub-modules/libZIPFoundation.so > /tmp/zip.log 2>&1 || rc=$?
+          if [ "$rc" -ne 0 ]; then diagnostics /tmp/zip.log; printf 'DUO_RA1 compiler_exit=%s\n' "$rc"; exit "$rc"; fi
+          test -s /tmp/epub-modules/libZIPFoundation.so
+          test -s /tmp/epub-modules/ZIPFoundation.swiftmodule
+          printf 'DUO_RA1 stage=ZIP_MODULE result=PASS\n'
+          stage=SHA_BEFORE
+          (cd /inputs/fixture; sha256sum -c sha256sums) >/tmp/sha-before.log 2>&1
+          printf 'DUO_RA1 stage=SHA_BEFORE result=PASS files=10\n'
+          stage=FULL_PARSER
+          rc=0
+          timeout 110s swiftc -swift-version 5 -parse-as-library -module-cache-path /tmp/module-cache -I /tmp/epub-modules -I /inputs/cz -Xcc -D_GNU_SOURCE=1 -L /tmp/epub-modules -lZIPFoundation -lz /inputs/fixture/ImportedBook.swift /inputs/fixture/ReadingRecord.swift /inputs/fixture/ReaderLayout.swift /inputs/fixture/ReadingWindow.swift /inputs/fixture/KnowledgeMap.swift /inputs/fixture/LibraryTexts.swift /inputs/fixture/RepeatedEPUBAnchorFixture.swift -o /tmp/epub-check >/tmp/compile.log 2>&1 || rc=$?
+          if [ "$rc" -ne 0 ]; then diagnostics /tmp/compile.log; printf 'DUO_RA1 compiler_exit=%s\n' "$rc"; exit "$rc"; fi
+          printf 'DUO_RA1 stage=FULL_PARSER result=PASS\n'
+          stage=FIXTURE
+          rc=0
+          LD_LIBRARY_PATH=/tmp/epub-modules timeout 25s /tmp/epub-check /inputs/fixture >/tmp/output.log 2>/tmp/fixture.err || rc=$?
+          if [ "$rc" -ne 0 ]; then cat /tmp/output.log; printf 'DUO_RA1 fixture_exit=%s\n' "$rc"; exit "$rc"; fi
+          test ! -s /tmp/fixture.err
+          cat /tmp/output.log
+          test "$(grep -c '^RA1_PASS case=' /tmp/output.log)" = 24
+          test "$(wc -l < /tmp/output.log)" = 25
+          test "$(tail -n1 /tmp/output.log)" = 'RA1_FIXTURE_PASS cases=24 STOCK_PARSER_RECORD_GRAPH_ONLY APPLE_NOT_RUN'
+          stage=SHA_AFTER
+          (cd /inputs/fixture; sha256sum -c sha256sums) >/tmp/sha-after.log 2>&1
+          printf 'DUO_RA1 stage=SHA_AFTER result=PASS files=10 scope=ACTUAL_STOCK_PARSER_RECORD_GRAPH_SYNTHETIC_REPEAT_ONLY APPLE_NOT_RUN\n'
+          SWIFT
