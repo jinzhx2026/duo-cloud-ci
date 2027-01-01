@@ -1,0 +1,391 @@
+name: Duo isolated ODT office package boundary
+on:
+  push:
+    branches: [codex/duo-odt-office-package-boundary-independent]
+    paths: [.github/workflows/duo-isolated-odt-office-package-boundary.yml]
+permissions: {}
+concurrency:
+  group: duo-isolated-odt-office-package-boundary
+  cancel-in-progress: false
+jobs:
+  odt-office-package-boundary:
+    if: >-
+      github.repository == 'jinzhx2026/duo-cloud-ci' && github.event.repository.private == false &&
+      github.ref == 'refs/heads/codex/duo-odt-office-package-boundary-independent' && github.run_attempt == '1' &&
+      github.event.created == false && github.event.deleted == false && github.event.forced == false &&
+      github.event.before == '0c8ad985889edfef7a5e9fbc36c5da8a1d6c9c2d' && github.event.head_commit.message == 'Run isolated ODT office package boundary'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 14
+    steps:
+      - name: Test exact ODT parser against newly generated synthetic office package
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          unset GH_TOKEN GITHUB_TOKEN || :
+          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+          t=$(mktemp -d)
+          stage=FETCH
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "ODT_OFFICE_BOUNDARY stage=%s result=FAIL\n" "$stage"; fi; rm -rf -- "$t"; exit "$rc"' EXIT
+          cd "$t"
+          test "$(uname -m)" = x86_64
+          git init -q source
+          timeout 80s git -C source -c credential.helper= fetch -q --no-tags --depth=1 https://github.com/jinzhx2026/duo-reader.git 0246f744fd5b1be967f16a7f12580e1fd24ab4c7 5442197b82411cfd2385ca0fa7840f3857349dd3 8f182df4169813a3aa14f458db517ccbfd580d1e 440989cfe3a9a5bc73d871d5b144e7f3aae65c35 >fetch.log 2>&1
+          stage=DEPENDENCY
+          git init -q upstream
+          timeout 80s git -C upstream -c credential.helper= fetch -q --no-tags --depth=1 https://github.com/weichsel/ZIPFoundation.git refs/tags/0.9.19 >dependency.log 2>&1
+          test "$(git --no-replace-objects -C upstream rev-parse 'FETCH_HEAD^{commit}')" = 02b6abe5f6eef7e3cbd5f247c5cc24e246efcfe0
+          test "$(git --no-replace-objects -C upstream rev-parse 'FETCH_HEAD^{tree}')" = c9636773a59ac51af7aa84f4ec18f050f716a56a
+          printf 'ODT_OFFICE_BOUNDARY stage=DEPENDENCY result=PASS version=0.9.19\n'
+          mkdir scripts odt-scripts
+          stage=PIN
+          timeout 25s python3 -I -B - >pin.log 2>&1 <<'PY'
+          from pathlib import Path
+          import hashlib,subprocess
+          commit='0246f744fd5b1be967f16a7f12580e1fd24ab4c7'
+          def git(*a):
+              return subprocess.check_output(['git','--no-replace-objects','-C','source',*a])
+          def blob(b):
+              return hashlib.sha1(b'blob '+str(len(b)).encode()+b'\0'+b).hexdigest()
+          assert git('rev-parse',commit+'^{commit}').decode().strip()==commit
+          assert git('rev-parse',commit+'^{tree}').decode().strip()=='1a312a51cd87c5a00c820e0de1872663e4f2efcd'
+          p='ci/d04-strict-epub-admission-draft/'
+          pins={'prepare.py':'cf612a099ab73892e7aaf50a5a2f73adfc25f94d','StrictCopiedEPUBAdmissionChecks.swift':'4c1ffdb0fa07d0a7e457eebd72be3b027fd2041c','recipe.json':'e286447df4e91bb3108f31e01553e77f585a78fb','README.md':'74c770d749ca1feed5edb9dcee77efcf3d8db03a'}
+          for q,h in pins.items():
+              spec=commit+':'+p+q
+              assert git('rev-parse',spec).decode().strip()==h
+              assert git('cat-file','-t',h).strip()==b'blob'
+              b=git('show',spec)
+              assert blob(b)==h
+              if q!='README.md': (Path('scripts')/q).write_bytes(b)
+          compat='8f182df4169813a3aa14f458db517ccbfd580d1e'
+          assert git('rev-parse',compat+'^{commit}').decode().strip()==compat
+          assert git('rev-parse',compat+'^{tree}').decode().strip()=='cc0c7513a5964882289463148abfedecad87489f'
+          p='ci/d04-epub-linux-cookie-compat-draft/'
+          pins={'linux-compat.recipe.json':'715ca8eff2f80293895d461965bc855a90c33cd8','apply_compat.py':'49012719a50e8bdc822a7dd21af42f2199c6a501','README.md':'a712c72b5e22e029161c7e9bbb600f3fc692d44c'}
+          for q,h in pins.items():
+              spec=compat+':'+p+q
+              assert git('rev-parse',spec).decode().strip()==h
+              assert git('cat-file','-t',h).strip()==b'blob'
+              b=git('show',spec)
+              assert blob(b)==h
+              if q!='README.md': (Path('scripts')/q).write_bytes(b)
+          odt='440989cfe3a9a5bc73d871d5b144e7f3aae65c35'
+          assert git('rev-parse',odt+'^{commit}').decode().strip()==odt
+          assert git('rev-parse',odt+'^{tree}').decode().strip()=='8c744a33099dd1b6a52000aa01297eae171b0452'
+          p='ci/local-odt-preview-draft/'
+          pins={'LocalODTPreview.swift':'b7cdab536fb5feb4d2ed125d11af7989527d5708','LocalODTPreviewChecks.swift':'fba6ce718a20efec7d6880ebc7af0ceb250d7d75','prepare.py':'a5c02b42b39d45dcdd6d9afd2330f6b51c5a151d','README.md':'38f62e1bedd012f6fa0a711cdaf419fd906c99c2'}
+          for q,h in pins.items():
+              spec=odt+':'+p+q
+              assert git('rev-parse',spec).decode().strip()==h
+              assert git('cat-file','-t',h).strip()==b'blob'
+              data=git('show',spec)
+              assert blob(data)==h
+              if q!='README.md': (Path('odt-scripts')/q).write_bytes(data)
+          PY
+          printf 'ODT_OFFICE_BOUNDARY stage=PIN result=PASS fixture_inputs=4 compat_inputs=3 odt_inputs=4\n'
+          stage=PREPARE
+          timeout 100s python3 -I -B scripts/prepare.py "$PWD/source" "$PWD/upstream" "$PWD/prepared" >prepare.log 2>&1
+          test "$(cat prepare.log)" = 'D04 STRICT COPIED EPUB SOURCE VERIFIED'
+          printf 'ODT_OFFICE_BOUNDARY stage=PREPARE result=PASS official_modulemaps=1 product_units=4\n'
+          stage=COMPAT
+          timeout 30s python3 -I -B scripts/apply_compat.py "$PWD/prepared" "$PWD/compatible" >compat.log 2>&1
+          test "$(cat compat.log)" = 'D04 EPUB LINUX COOKIE COMPAT SOURCE VERIFIED'
+          printf 'ODT_OFFICE_BOUNDARY stage=COMPAT result=PASS changed_upstream_files=1 original_untouched=YES\n'
+          stage=ODT_PREPARE
+          mkdir inputs
+          cp -a compatible/zip-src compatible/cz inputs/
+          timeout 40s python3 -I -B odt-scripts/prepare.py "$PWD/prior-fixture" >odt.log 2>&1
+          test "$(cat odt.log)" = 'LOCAL ODT EXACT PACKAGE INPUTS VERIFIED'
+          mkdir -m700 inputs/fixture
+          cp prior-fixture/LocalODTPreview.swift prior-fixture/plain.odt inputs/fixture/
+          test "$(git hash-object inputs/fixture/LocalODTPreview.swift)" = b7cdab536fb5feb4d2ed125d11af7989527d5708
+          test "$(git hash-object inputs/fixture/plain.odt)" = 23a417399c949207b8dc1cc416d95194a9b54ac6
+          # New synthetic donor produced by managed LibreOfficeDev 26.8.0.0.alpha0
+          # revision 2c87e51eeaa2b413ff4ae097b2705eea1995d8e5, offline writer8.
+          # No private asset, personal metadata or input paths. Fixed original bytes, not rewritten.
+          base64 -d > inputs/fixture/HarborOfficeSynthetic.odt <<'OFFICE'
+          UEsDBBQAAAgAADcRIV5exjIMJwAAACcAAAAIAAAAbWltZXR5cGVhcHBsaWNhdGlvbi92bmQub2FzaXMub3BlbmRvY3VtZW50
+          LnRleHRQSwMEFAAACAAANxEhXgAAAAAAAAAAAAAAABAAAABDb25maWd1cmF0aW9uczIvUEsDBBQACAgIADcRIV4AAAAAAAAA
+          AAAAAAAKAAAAc3R5bGVzLnhtbO1bW4/buBV+768wtNi+ybLs8YztZrIPAYpum6RFk31e0BJlsSOJAkWPx/n1PYcXibrZmskE
+          RdvJQwDz3A/P+XgR590vT3k2e6SiYry498L5wpvRIuIxKw733m9f/+xvvF/e/+EdTxIW0V3Mo2NOC+lX8pzRagbCRbWLqmol
+          771UynIXBKfTaX5azbk4BF//GSDNl/RJBp7hPog4zoa4l4vFKjgEMZHEf2T09JOVeEplPigRbrfbQFEta8zzEdVhABw+fQTv
+          K8tdRYKV4PlRFDtOKlbtCpLTaiejHS9pYaPdudw7lSM9knCRT5VGXlc2JzIdiWkTfAKi+u/TR8uvZ2CqNTNfjj3OeW0OBTSH
+          zc5NoH83kU219FRlfsL9iOclkWyfdY2eLlo9CSapqCc6Y8XD+EQjtZ5oQU4XQwoXAfI4nkQXPYlIFtXKG9byKDLFFEcBzSgG
+          XgXhPKzLGeWgvE26xKHukYQfC6hl6CuTP/pUUsGQRDIltmtpcPOm2mtyXSKzKy0bf64Ky45lnkwvMZBb1jYJTP3lGtsGismd
+          wam2kBcQyXU0Fqt4uvgqdmVFKS/4uQ4ELbmQ9WQ8HiZPxeNhpBOilIjJk6KY27OCDl5Lb7uFVbInlwHp+JtTSaYKI68rm/EX
+          NIRBLEeDq7I45nsqJs83LCG9rkgYzWzF1Mkb9IRzP698VgAy8XLnSGt1RtJZNG+893aFTDisjgmJqB/TKKvev9N+1MMz/RvN
+          3nsfGQSlMjL7xAvuzaB+LGvOsvO990dS8upPHT496M1aqpHfP9AC4gD0ynlMRdFiKZmMYMVJ2BONvWCyY19IUU1xDPkmOFad
+          WFUN+fVIBFPw8AzXQGUyyTdknOCc4DkZTNpU5z5zyS9nrOaYnKupJmcf/vq32ZcP1y0bxikOnCtJ81dJiCrc6S463D++2muz
+          4etM2ytlDYt2WsYczlfzLxgDNDOuTwA2jpgm5JiZc4HVbDw9CFKmLPIsr/ntl4CuVEgG5wiMrpKCP1BYPjMOQP/T6uZ2TW68
+          GS79gL5ZVlPultskgr5P+O4EqnxeSoXDBffxtxGpUhLzkw/eVlT6T/feYh6Gm5AVg/Rzny5hDfZhy0n9qiQR7D78lAv2jeMa
+          obnDm0vcjxhbNMALy9VkvT3eIa0m3RmEc2Iy9fX+LyFZ5VRaSQRRmW/lXZGQ3ydHydEIlB+LKdesJCtTYg0oP/aCEtiiw2Sx
+          CHZIeqGG3QPMPC/9mEEiCtSxaBzDPT66jl1672XCl/tW8bEipriG47nSjdWGYCOwViqszvGganaMqhfrsaKQpAKnXhk3RSXF
+          kdpoOJqXWBE/t/wcW3+gDhW9Yt+AHi5LqcYyUhyO5ABDtFADEex/pAC9v32pU0olbDL8B0AvFbB2o2PTh/0OKYZRoeFE65Yz
+          XMzX6IUxYhyx1G+ppRiPLOHD575t3M1m9KkDkh2zNZMOvmO2pqasa7gm/frZZl9pxZaGIkftKi9YnF4z7S20mQJBdZ14F9sB
+          Jik9lykt1Pz6GYlhXfGVswpeMpYzPbku2wOlpXHRxNCl+vJcQh1ArR3zYpQJa9/W/PM6szwWkTxqVQiBkGpIPmTuUuu2m8pt
+          3fnNdrke698SprRBlf+GJntrpE4juQXcVFynqgXNCSt8PIraDlj2mMpjlXZZ+tUNnRORsqotDXJkcGLzT1zEF9iQ3DK3HuKC
+          pZS67drnwGzhYXQkyAsCAwF/Byzp+xBnfcuo20z6UL6HoAGFsPsyhSEZ5BJ7+3sN+4KfOsZhpIOHGr74gcoUz99TgNg1qNv5
+          CyBLTETsjcKyLWeoAqgTRJUGY/r6/kJJ7KDbqDoYqC+r/WFXCgQwl+ErDPy+XPy+5/G54xbMe4m3ldfWkJwIAF/IWql2abe3
+          Ckwbwp5LiffUi/lis3KANoKOBetH7Nf2FqieCbW/K9T+jmQncq6uQfEIqKojqsXUH3+m78L3TYNuI+jcOtD2TBvWFx5srfjY
+          QcjSG/fHlofBOK4hvXGmZnvuCbORHA2g5hgPoVlqMIimpa+08lB7wNahzMjZaaCZS/6e9nQB4VltN9px27vl1I5Tu6aUskMK
+          7RaG65+np+kj7KZeEv8F9MlQ5YRmbxXoclqB/qj6tBdY05L2gaiT/CvWDWRJkGfitcXk78Jr9VlFX1qrfX3VpqjKsnfai3EM
+          H9n16jGUgCOBJBmLxiGqWwE6a4Y6IPyfqJBp+2DH/ZpuAphcYr8WMX16xQJjSt/FAnulUvif6PB/CIrfwYmUNEaYQ7gbXkVc
+          zpnL9gqTph4MvMZqMgUKXrQ/01+Dru7PXuljUBdmFpN2Z+0L/albtOdc7FsdY/5buolirEMGw6kruP8N7lqfPHcCGvnRQGqO
+          kVAaPFwMbdYUkPCj1Lenva77u6Z4HcaMPtLMsGsowgGwUZ+Njrmvm/Deq/sFtyFGtAtyLolXTJ2coQFVR1B7/Uv2QAbQPhT4
+          uXVIbYfF6FaDCZx++YnG/v6MJ3yZts/Bg74BdSzsiQlZviWknZDVW0LaCbl5S0g7Ieu3hLQTcvuWkHZC7t4S0k7I5i0h7YRs
+          3xLS2Zgt/o8y0ia5aQLttIItcZGww9FsxGuCb854CecSfw9lLDRHb/1o45FkR/zqaQatYFVnynzzdGX0eR0/iqI++/oQ453u
+          IS3iMQfZsINWPWak8WDIzOhtg37uoj5LbG+dq6yh9BgtTRoymkhDY0Uk1GNoXOrBL/MOJIUx8/nMHD30k9QWg/4cXLX44Ewl
+          aIdZsbW44Cz/ENrvc/Y50EL9a5zoi2V4g9uTS9S/S3JobvlCcz256+ZIFEFCe36GG7JarK4L9j1d3W7JBMFVV5CsVnSKxZuu
+          4AbEplhcdwWj7Ta6nFQteNsXXIYhvSSYngFt9F8O9CeSXhStMW1Ux3odks1e4Vy/wNuDzYs61XHNQzr8pAp9xyLfEuzF1AEg
+          kZwBAlun+U9lHnoDTJ37K0U5sRj/ymQzX97qp22W0HzVmN9ul9tRIDBWAGikzwXDB9IGErmQgpjXMO0L9LvN3c3YBXqfhqAy
+          TBHaxYaknbn4nExjt5+TpzpEdUunJ8IoPhzx1ZWmNA8xjWhFS2tIJ28xXyzuwsa+fSjj7/GGUgkoptV2M8BEEnzgNcjTLGz3
+          XsUzVt/7kPhfx0pqdNWYq8cFrI7GqeW6fjbTB6bgUm3YgFNK8FmB+hG4WXAG+4qaKu6XrSHkpKp11NbMIGq6+DLA9dkpd+c9
+          akd9MPyXae//DVBLBwjs5fdDhwkAANk2AABQSwMEFAAICAgANxEhXgAAAAAAAAAAAAAAAAwAAABtYW5pZmVzdC5yZGbNk81u
+          gzAQhO88hWXO2EAvBQVyKMq5ap/ANYZYBS/ymhLevo6TVlGkquqf1OOuRjPfjrSb7WEcyIuyqMFUNGMpJcpIaLXpKzq7Lrml
+          2zra2LYrH5od8WqDpZ8qunduKjlfloUtNwxsz7OiKHia8zxPvCLB1ThxSAzGtI4ICR6NQmn15HwaOc7iCWZXUXTroJB59yA9
+          i906qaCyCmG2Ur2HtiCRgUCNCUzKhHSDHLpOS8UzlvNROcGh7eLHYL3Tg6I8YPArjs/Y3ogMpuVe4L2w7lyD33yVaHruY3p1
+          08Xx3yOUYJwy7k/quzt5/+f+Ls//GeKvtHZEbEDOo2f6kOe08h9VR69QSwcItPdo0gUBAACDAwAAUEsDBBQACAgIADcRIV4A
+          AAAAAAAAAAAAAAALAAAAY29udGVudC54bWy1WMtu4zYU3fcrBBXoTqYVT4GJGnsWUwz6SIq2yQCzG9AkJROlSJWkLPvvS1IS
+          TTmWwzbpRobIc+4998GHfPfhULNkT6Sigq/TfLFME8KRwJRX6/Tz06fsffph882dKEuKSIEFamvCdYYE1+Y3MWyuCqTUSq/T
+          ndZNAUDXdYtutRCyAk9/AjuXaXLQIB3QlcSYXULfLJcrUAEMNcz2lHTfjozDTtcXGfnt7S1wsx6q6IzpHHx5uH9EO1LDjHKl
+          IUfkxMIvszy4FLJWM/gb0E+PYCzqWcsGkZG9SaNHKyRpYzLZSl4IqKgqOKyJKjQqREP4mP4iRBeuaP2IdR3LttiQW0O9m8nx
+          e/BgJt3j4X7E9y0R621ooMCfEMK7s4QeMWbnHejfT5HFejoolpXCdGjdQE237Nxpd9VrJ6km0peaUf7XfOPZWV9oCburIeVL
+          YDGBEnRVCYIMeeMnaNNK5kAYAcKIDVyBfJH75WV5ZrkN6ZKVX7SlaLlZW2ahD/kjh4ZIaqcgc7RiYiHMm9JHFl1rBw7Z+qTn
+          RbI+8yzK+BYzvBvvE5rSX++xW+BAYQVjfVms2SJDoViucDx9hUOubPQVnd8DSRohdbjKD4MrD75UUyHsFiNwaTY809WimVn6
+          al9F13ZfzSwttIMyusoOPC2zDeKlek33BFe96L6CZ3promEs2WJDLhP/YYUNdQoshCZ5W2+JjG4gc0Y+W2YlJQzH9YXIanXe
+          FJbdmxuYwbXgXboZ7wD9qaOAHyjNXSArISIZJoipzV0vzA8n/bvVsU7vqYnSpSh5EFykiWmoEVpTdlyn38FGqB/OcP1gmkxM
+          W3xWEW4CM/tjLTCRfAJpqEbmTCvpgeAURAt7hFzFCLO4CGGqo0pd0rWHkroN6F9IMybLKG0WGCFOihpeTFqsuN+EFtcz5hHR
+          uYp1mXz85dfk8ePLngdgjICj0qR+k4S4xo2XGKD//273bvO3KdsbZc02bVzGAuSb6QNzG9owDlttVoumKHN2/E7nnpNofs+9
+          r0F7AyWsJGx244QZsB9S7iUbWJLYkxlqTfDXm+XXJ3NEpKMTbyBrzJ5NpKZEDabsndVcRjLbE+uUyUxvXTiBulNwz4MYJrYC
+          H/2LvYVt7txdTJG/W/NJ6JPxfDBxQ5iqhsFjJlpt7sUkY+bTxny0mePETfch/sxYq3S/R1mNrzL2NBbudVZsll9r5Mf+Pvhq
+          O59o1cq+GeeT3/SMSevk6eYnKLdCJg003ZEwaA93vhjsNNepf7SU6KSDhpJAneidbWfBSbKVFFcksAImDQImvQNm/iXY/ANQ
+          SwcIdaMyb9UDAABmEAAAUEsDBBQACAgIADcRIV4AAAAAAAAAAAAAAAAIAAAAbWV0YS54bWyNUsGOmzAUvPcrkNsrGAgkYAF7
+          qXpaqZdW6i0y9gt4F2xkm5DPLzhA03QPFRe/mXmeN88UL7e+866gjVCyRFEQIg8kU1zIpkQ/f3zzM/RSfSrU5SIYEK7Y2IO0
+          fg+WenOrNKTRnHclaq0dCMbTNAXTIVC6wXEYHnCDObXUvwqYPqO1Y2ku0aglUdQIQyTtwRDLiBpAbhbkj5a4se41Z7vVMOrO
+          GXGGoYOlyeAoiPCmvXVCvn80WZTnOXbsJlVK7cJlinveLUaC7/WudtX/Rlh350Ks54eFJ6jatrtkrQqXeF+0sdQKYwXzHG5p
+          3YHP1Chtieb7HCh62vwDqvoNmH1GhwdltGOaNpoO7UbEKzEpzTcsXzHWzmpmQW9EelgZqaQ/tcKCGSibTZ6FyRHhNV0DEjS1
+          Slevotbw3cX/ClccH4MsCOePdkNLwy+vQo6386/seD4m3oP2PGi1xMMxy06QRgCUxnUSHS6XhEKYn+r4FKYzOr90yjNIC/xk
+          XOC/lo4/+sGr31BLBwgBPLashQEAAB4DAABQSwMEFAAICAgANxEhXgAAAAAAAAAAAAAAAAwAAABzZXR0aW5ncy54bWzFW1tz
+          GjsMfj+/osN7S9pmOqdMks4CIaElwABp5pw3syvAjbF2bG8I//5IXiBtLi0F1PME7MWyZOnTJ9mcfLqfm1d34LxGe1p5++ao
+          8gpsipm209PK9aj1+u/Kp7O/TnAy0SnUMkyLOdjw2kMI9Ih/Ra9bX0vRTjS9UDhbQ+W1r1k1B18LaQ1zsOvXat8/XYvCyiv3
+          Rtvb08oshLxWrS4WizeL92/QTatvP378WI13148i4uZBHrucWXz43dHRcbX8vXk6/tp2Yist48RW378zzXHlbG2HtfpnJytd
+          yo/XOsCcbfNqdZmFnVZoyrU7DYuN1SrPvffjO1/p+cSBGmFeWd8Jy5zuGLTTytnRSfXpENsP24FJkBj3RmdhJjHwJejp7KBT
+          Hs5wMYCMfAsaM2Wn4B+NPkY0oGzlLLgCdpPRtnWHCw9XmMFLo0+U8S8M/8xF9qHtva68UDgVyId/x/36TtvQd+hzSMNg1Nlh
+          8tuJUFOoq/R26rCw2eEXIAppOrWIessM31L3Xfr1aHQf6N60Ut1ykAEw0sCLJtjX0Im1GKIbPOOLfoYu7BxIcfxLnWVgR3D/
+          OEYPpsH5PA9L9heBdexoHzpqDCYxemo5I7SnFh34pnYUAGQ1Aa2S7Fvhw0iNDXQIhEqE8yO8cDp7Fu4OoGhdGWVTGOYqBZ/Y
+          rJ0BTp3KZzotrwnoeeVv0GUNnOes2RVQYKQScvqK/RCM6VEoXYLKwLUQAziJtctzQ87oVDTelXK3LXRzFUYY3ZTXMwnnNutN
+          Ng9JxcVFuXwCUdHFbjEfA+MYJ8sWGoOL+lLCRbQd4KJ0+rZNTZ0cRmTdLpf5DKwKcD3oSPhge04A1XcwAecga/bbj2TQeu2M
+          s+zMBOLQtg00xdyOkNHwXCJtXhSB4iYJT9nnIYzUQEs8pMDC0+RZIznUuTYjp7SJ2CYgpOXoIykCLpj33ugwu6KswSEvIGxY
+          jINTaWiZJUF3SjkbsiT+EhHmIiXjjH5DCDOcK2OkIIwdwqERgLARlQ5hSABmoAyaOl24TXzknfxVQCXK6JyB2OeYAQokH3K4
+          lnZEWSjNtC3xrtDU3sFUuYwv/dTb97BlqRclu6mW4EPnlGsiTTBwP0ydzkOL/ELAKaKgxGtlRcVE1+b46RtajxkamZQWqQiL
+          SUJwf5Z/REMOl55u/NSG+4qQGryLDaPznKKUoZthro9mORVh+xShzPR7kwljTx+95rJCBiAeKmpefQ7aX5XA+8PdhLjh4WMo
+          pp2Gyn0fXEo4R6b78EEiiJjaxoD9jOMGl0gvJrvdlUmy7Cu4oFNlInEgX/Ag4th9R6wqDXXE2znVJhIiSBlxJWg56oSdt1Lx
+          H2tvKjy+AEjw3JeLxE1dJWU2cMwLuMNNQdNRSyweNxNW/amzGdVcrx14YkcMSLvJ/Fz4oCcx7XiG0uGMBr+V0W/gdTagUui5
+          yur90fHxx3f79CNXLU+RqscYAjKICboBxvysTNiTdfRVDq7lcD6EUIiUcFQeMO1UQY2VJ249n6snhej2LdBHw/HnEAv3hMVu
+          P+JQ3cFoRmFmqfwTopAZVfirGe/VAL62Yy5FGIw2wCBS05FNLgyOlWmu9r0oYEWSw0PLL5bfpA/huIyokmWz7aQoPO+VCfWd
+          KYkyCsTp/6Je3FMJcP8TJoxo/AM2wRoz5QIXwNd5poJAldsrAm8JduAOzD8aTOYlkzURghRGmD/sO1hODZxDWwYVb9eVrR4B
+          2dceeiaT1G7l3ivPHmH0c9ZPIJRavFaSjkHUIF93V2JHnCmO3/RhRPotSQSfssVDrrLhkr5tectKCk4H3IcXgrwmdjFQRRcK
+          B1yV9sbffM+yMAFtOqiyAagMrZHYtig3mVYOUQcqITvKB6n2L2Xvr+VplJ5tGPQSBiNM4BoF3HeeLlej7MWaVuDy3URlAabt
+          v4CzsW3YL2waCiW0Lxwj5HFFdaVsoYxUy5qzqkppRZiyUTHITvZM4t7vnEDbxy32NfeUahZ2OGvKN3Yp7p/jUUR8PhzXtVVu
+          uRX19/BVOc1uG49OdevDvpRhegSCJE+smxrbHSTAMQP8I1w5CcNAdFDi3NYduFDuQkuiYOzSReYi1KI7vydHtcp0KFOJFBdc
+          QZaM6+VzRW/3zEVEEchMsi3za3sfufi/4JCM9gt7HSLDrndWcxk5DbReZw9iepbMSDaUYCZhSdV3F5swUYWRAPbyNNajPc+2
+          laxdunih8mTCLIWitJQkgsx5WDbHEQMuab28TFcwcooBeIjslHcKPXkhacXJQIIZx+OAP/S++yWp5DKKN0FEDn2UfkIpgs+2
+          lS0nUpPFNpRJCyNF2eI2ImR9nXJZI9JRU2FWJ3LBvYlNs0AgyfLQZL9hwHwNuALpNS5T6SNMPX9jkXYXymuU+A3TXZ+guXH0
+          qGuZZdzNkli6Jnk8FbxbFA27K1f2clbEVO6I5eq8/Iq4kCZf4Eld/ZsMmIN1ALzodzDCEtkPbx/eNDr0hlFJe7ijOoJ5bqSa
+          TpEiEmMQbdNfaftwBrm+bO3ULnnx7wrVJ3+bqb70h6Kz/wBQSwcIIhRIRncHAACSNAAAUEsDBBQAAAgAADcRIV4HEhhW5gUA
+          AOYFAAAYAAAAVGh1bWJuYWlscy90aHVtYm5haWwucG5niVBORw0KGgoAAAANSUhEUgAAAWoAAAIACAMAAACcgdZwAAAASFBM
+          VEVTU1NcXFxjY2Nra2t0dHR7e3uDg4OLi4uUlJSbm5ujo6Orq6uzs7O7u7vExMTLy8vT09Pb29vj4+Ps7Ozz8/P+/v4AAAD/
+          //9mSZrWAAAACXBIWXMAAAsTAAALEwEAmpwYAAAFRElEQVR42u3Y204cORRAUei6266r7f//1XE1AQVpJsloRnkIa7/QVBcC
+          rTL2gZeq39QLAtSohRq1UKNGLdSohRo1aqFGLdSoUQs1aqFGjVqoUQs1atRCjVqoUQs16i9MnUsu316m6xfuj8vHy1IQ/xvq
+          6Qxrjlfdw7VMWz3DWbd43u+s7Wra6h63esSSt5jvq9dQ83017bWb8n3Dmda8poz6p9Rjt21DX19SncK4jdtQXtbbLT/W4Zpf
+          ryGOWzeN18v+XMR5rOf0yP3a1yHWZXycS1/2Ic6of9YYxzSlrg6lTkcMY+3bun2aDnUMoT+mawndms6xvl9eYndOZSzzUYc5
+          5rDWfTmnmgvqH7ZcaZvDkOfSluhYwxjr2wItr1N7Z1rHcarLfFzve3S/pnlclzLX1F/HFGrc2wbT3p431D/t/Xy7P3zsuXl4
+          Hpptrbc38qeb35dvrl97Kf+3Ye87uevDU/8P9f5Gmre/G+DyP/0GtHV+rvXH9x7fdpRy37jtX546Df15lL22w620yW3p7kEv
+          7/U62oRXXkPJ8Wij3VPtbFPgPeG1wuM6+jbhpTfBPZbjZb1HxbKmUt6urkNqzyPWLTTtoY2U99SYvy51n9MylaG5tLnvcYXp
+          uWGPWwipm+tja0PGa+mW/GbX1z49t5k2qux9CGF8bM/BMOSzu8qwjesQ4jw97geWxiWl9uiOrsYwpWl9HN00fGXqxlD6erUx
+          b4k5xefVoXtNc+NsI+AjhjK+rcVhfTxPyVt9uSe8ZZqff+6UbVrbwN3GxCHFIwwh3LtSCsfSVnT7ujrvMY5l3B5b/DNP0l+h
+          Xru+hHm4ptd9b5Pb0T134DEN7bNGNJZ1buPfG/UU+5L6p/XZbUdsG8oUbrgSprU9qbbW057OtE/PB7YN47mlWpbXdIz9HpdH
+          WebnVvVFj8X1ke+5I99DXPn+XCzfZr/8+eQrn4/Hj1Py+3vzp3kml+d32NuAXv7UeebXhr3z+j0/Tdn/4LnRP1FRoxZq1EKN
+          GrVQoxZq1KiFGrVQo0Yt1KiFGjVqoUYt1KhRCzVqoUYt1KhRCzVqoUaNWqhRCzVq1EKNWqhRoxZq1EKNGrVQoxZq1EKNGrVQ
+          oxZq1KiFGrVQo0Yt1KiFGjVqoUYt1KhRCzVqoUYt1KhRCzVqoUaNWqhRCzVq1EKNWqhRoxZq1EKNGrVQoxZq1KiFGrVQoxZq
+          1KiFGrVQo0Yt1KiFGjVqoUYt1KhRCzVqoUaNWqhRCzVqoUaNWqhRCzVq1EKNWqhRoxZq1EKNGrVQoxZq1KiFGrVQoxZq1KiF
+          GrVQo0Yt1KiFGjVqoUYt1KhRCzVqoUaNWqhRCzVq1EKNWqhRCzVq1EKNWqhRoxZq1EKNGrVQoxZq1KiFGrVQo0Yt1KiFGrVQ
+          o0Yt1KiFGjVqoUYt1KhRCzVqoUaNWqhRCzVq1EKNWqhRCzVq1EKNWqhRoxZq1EKNGrVQoxZq1KiFGrVQo0Yt1KiFGjVqoUYt
+          1KiFGjVqoUYt1KhRCzVqoUaNWqhRCzVq1EKNWqhRoxZq1EKNWqhRoxZq1EKNGrVQoxZq1KiFGrVQo0Yt1KiFGjVqoUYt1KiF
+          GjVqoUYt1KhRCzVqoUaNWqhRCzVq1EKNWqhRoxZq1EKNGrVQoxZq1EKNGrVQoxZq1KiFGrVQo0Yt1KiFGjVqoUYt1KhRCzVq
+          oUYt1KhRCzVqoUaNWqhRCzVq1EKNWqhRoxZq1EKNGrVQoxZq1EKNGrVQoxZq1KiFGrVQo0Yt1KiFGjVqoUYt1KhRCzVqoUaN
+          WqhRCzVqof7N/QXco1CC9nQ+5AAAAABJRU5ErkJgglBLAwQUAAgICAA3ESFeAAAAAAAAAAAAAAAAFQAAAE1FVEEtSU5GL21h
+          bmlmZXN0LnhtbK2TTWrDMBCF9zmF0bZYSksXRcTJotATpAdQ7ZEzII+EfkJ8+8omjl1KIIbsNJrR+94b0O5w6UxxBh/QUsVe
+          +ZYVQLVtkNqKfR+/yg922G92nSLUEKKcDkV+R+FWVix5klYFDJJUB0HGWloH1Ng6dUBR/p2XI+lWLQy8s6u0sXCZdH0rJyFt
+          EzUq5ukrCC4OPA4tZaTVGmuQC4WRtN8UcwSNBso87vvZgE7GlE7FU8XEXV/zEqBBVcbeQcWUcwbr0ZA4U8PHHfBldB6zDSbW
+          ePi0pLFNfpQNb+JBdkjEc3SekNdLhXXwEHsDYRC6gx3yiKG9Sna6477RD+TJUy+rGTl1HDb+dO8Q1dNFA8SYv9nzN308pe6H
+          FJog4nTkjto7EOxUC2LoZ8pO/Pvq+19QSwcIGdyHri0BAAAlBAAAUEsBAhQAFAAACAAANxEhXl7GMgwnAAAAJwAAAAgAAAAA
+          AAAAAAAAAAAAAAAAAG1pbWV0eXBlUEsBAhQAFAAACAAANxEhXgAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAATQAAAENvbmZp
+          Z3VyYXRpb25zMi9QSwECFAAUAAgICAA3ESFe7OX3Q4cJAADZNgAACgAAAAAAAAAAAAAAAAB7AAAAc3R5bGVzLnhtbFBLAQIU
+          ABQACAgIADcRIV6092jSBQEAAIMDAAAMAAAAAAAAAAAAAAAAADoKAABtYW5pZmVzdC5yZGZQSwECFAAUAAgICAA3ESFedaMy
+          b9UDAABmEAAACwAAAAAAAAAAAAAAAAB5CwAAY29udGVudC54bWxQSwECFAAUAAgICAA3ESFeATy2rIUBAAAeAwAACAAAAAAA
+          AAAAAAAAAACHDwAAbWV0YS54bWxQSwECFAAUAAgICAA3ESFeIhRIRncHAACSNAAADAAAAAAAAAAAAAAAAABCEQAAc2V0dGlu
+          Z3MueG1sUEsBAhQAFAAACAAANxEhXgcSGFbmBQAA5gUAABgAAAAAAAAAAAAAAAAA8xgAAFRodW1ibmFpbHMvdGh1bWJuYWls
+          LnBuZ1BLAQIUABQACAgIADcRIV4Z3IeuLQEAACUEAAAVAAAAAAAAAAAAAAAAAA8fAABNRVRBLUlORi9tYW5pZmVzdC54bWxQ
+          SwUGAAAAAAkACQAYAgAAfyAAAAAA
+          OFFICE
+          test "$(wc -c <inputs/fixture/HarborOfficeSynthetic.odt)" = 8877
+          printf '2cd5549c37d0d69a0375d0cee83312fb1c7b072f831772a2c3eb683ece8ea050  inputs/fixture/HarborOfficeSynthetic.odt\n' | sha256sum -c - >office-sha.log
+          python3 -I -B - >office-audit.log 2>&1 <<'PY'
+          import hashlib, pathlib, re, struct, zipfile
+          from xml.etree import ElementTree as X
+          p=pathlib.Path('inputs/fixture/HarborOfficeSynthetic.odt')
+          b=p.read_bytes()
+          assert len(b)==8877
+          assert hashlib.sha256(b).hexdigest()=='2cd5549c37d0d69a0375d0cee83312fb1c7b072f831772a2c3eb683ece8ea050'
+          assert struct.unpack_from('<I4H2IH',b,len(b)-22)[:5]==(0x06054b50,0,0,9,9)
+          with zipfile.ZipFile(p) as z:
+              assert z.testzip() is None
+              assert z.namelist()==['mimetype','Configurations2/','styles.xml','manifest.rdf','content.xml','meta.xml','settings.xml','Thumbnails/thumbnail.png','META-INF/manifest.xml']
+              assert z.infolist()[0].compress_type==0
+              assert z.read('mimetype')==b'application/vnd.oasis.opendocument.text'
+              ns={'o':'urn:oasis:names:tc:opendocument:xmlns:office:1.0','t':'urn:oasis:names:tc:opendocument:xmlns:text:1.0'}
+              rows=[''.join(t.itertext()) for t in X.fromstring(z.read('content.xml')).findall('./o:body/o:text/t:p',ns)]
+              assert rows==['Harbor paper lantern.','Quiet water at the stone bridge.']
+              for n in z.namelist():
+                  if n.endswith(('.xml','.rdf')):
+                      raw=z.read(n)
+                      assert b'<!DOCTYPE' not in raw and b'<!ENTITY' not in raw
+                      assert not re.search(br'/(?:home|tmp|workspace|Users)/|[A-Za-z]:\\\\|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}|file:',raw,re.I)
+                      for node in X.fromstring(raw).iter():
+                          if node.tag.split('}')[-1] in {'initial-creator','creator','printed-by','user-defined'}:
+                              assert not (node.text or '').strip() and not node.attrib
+                          for a,v in node.attrib.items():
+                              if a.endswith('}href'): assert not v
+          print('OFFICE_SYNTHETIC_DONOR_AUDIT_OK')
+          PY
+          test "$(cat office-audit.log)" = OFFICE_SYNTHETIC_DONOR_AUDIT_OK
+          cat > inputs/fixture/ODTOfficePackageBoundaryChecks.swift <<'FIXTURE'
+          import Foundation
+          @main struct ODTOfficePackageBoundaryChecks {
+              enum CheckFailure: Error { case mismatch }
+              static func main() throws {
+                  let base = URL(fileURLWithPath: "/inputs/fixture", isDirectory: true)
+                  let office = try Data(contentsOf: base.appendingPathComponent("HarborOfficeSynthetic.odt"))
+                  let subset = try Data(contentsOf: base.appendingPathComponent("plain.odt"))
+                  guard LocalODTPreview.initial(office) == .originalHeld else { throw CheckFailure.mismatch }
+                  do {
+                      _ = try LocalODTPreview.adaptive(office)
+                      throw CheckFailure.mismatch
+                  } catch let fault as LocalODTPreview.Fault {
+                      guard fault == .zipShape else { throw CheckFailure.mismatch }
+                  }
+                  guard LocalODTPreview.initial(office,requestedAdaptive:true) == .originalHeld else { throw CheckFailure.mismatch }
+                  let expected:[LocalODTPreview.Row] = [
+                      .init(text:"标题",heading:1),
+                      .init(text:"潮汐 & 海风",heading:nil),
+                      .init(text:"！？",heading:nil)
+                  ]
+                  guard try LocalODTPreview.adaptive(subset) == expected else { throw CheckFailure.mismatch }
+                  guard LocalODTPreview.initial(subset,requestedAdaptive:true) == .adaptive(expected) else { throw CheckFailure.mismatch }
+                  print("ODT_OFFICE_PACKAGE_BOUNDARY_ONLY_OK 5")
+              }
+          }
+          FIXTURE
+          test "$(git hash-object inputs/fixture/ODTOfficePackageBoundaryChecks.swift)" = c4546630f4aade6a160d0c0c847f41632274f5e0
+          test "$(find inputs/fixture -maxdepth 1 -type f | wc -l)" = 4
+          (cd inputs/fixture; sha256sum LocalODTPreview.swift ODTOfficePackageBoundaryChecks.swift HarborOfficeSynthetic.odt plain.odt >sha256sums)
+          test "$(find inputs -name module.modulemap | wc -l)" = 1
+          printf 'ODT_OFFICE_BOUNDARY stage=ODT_PREPARE result=PASS compile_units=2 source_samples=2 office_parts=9\n'
+          printf 'ODT_OFFICE_BOUNDARY stage=SHA_BEFORE result=PASS files=4\n'
+          stage=IMAGE
+          image=docker.io/library/swift@sha256:dea1cda968f50709f8a40d68efc84248c2402a12ec03bf2b0ca76cbafc939a39
+          timeout 160s docker pull -q "$image" >image.log 2>&1
+          stage=ISOLATED
+          timeout 300s docker run --rm -i --pull=never --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges --user "$(id -u):$(id -g)" \
+            --tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777,size=512m \
+            --mount "type=bind,src=$PWD/inputs,dst=/inputs,readonly" --workdir /inputs \
+            -e HOME=/tmp -e CLANG_MODULE_CACHE_PATH=/tmp/module-cache "$image" /bin/bash -se <<'SWIFT'
+          set -euo pipefail
+          stage=VERSION
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "ODT_OFFICE_BOUNDARY stage=%s result=FAIL\n" "$stage"; fi; exit "$rc"' EXIT
+          test "$(uname -m)" = x86_64
+          swiftc --version > /tmp/toolchain
+          grep -Eq 'Swift version 6\.4\.3([[:space:]]|$)' /tmp/toolchain
+          grep -Eq '^Target: x86_64-.*linux' /tmp/toolchain
+          printf 'ODT_OFFICE_BOUNDARY stage=VERSION swift=6.4.3 platform=linux-x86_64 result=PASS\n'
+          mkdir -m 700 /tmp/epub-modules /tmp/module-cache
+          test -r /usr/include/zlib.h
+          # Fixed first-error vocabulary only. Do not emit stderr or paths.
+          diagnostics() {
+            known=""
+            for source in /inputs/zip-src/*.swift /inputs/fixture/*.swift; do
+              test -f "$source"
+              name=${source##*/}
+              known="$known $name"
+            done
+            LC_ALL=C awk -v known="$known" '
+            BEGIN { split(known, names, / +/); for (k in names) if (names[k]!="") allowed[names[k]]=1 }
+            match($0,/[A-Za-z0-9_+.-]+\.swift:[0-9]+(:[0-9]+)?: error:/) {
+              start=RSTART; width=RLENGTH
+              loc=substr($0,start,width); sub(/: error:$/,"",loc)
+              split(loc, bits,":")
+              if (!(bits[1] in allowed) || length(bits[2])>6 || length(bits[3])>6) next
+              msg=substr($0,start+width)
+              category="OTHER"
+              if (msg ~ /value of optional type.*must be unwrapped/) category="OPTIONAL_UNWRAP"
+              else if (msg ~ /cannot convert value of type|cannot convert return expression/) category="TYPE_CONVERSION"
+              else if (msg ~ /cannot find.*in scope|has no member/) category="MISSING_SYMBOL"
+              else if (msg ~ /no such module|could not build.*module/) category="MODULE"
+              else if (msg ~ /actor-isolated|actor isolation|main actor/) category="ACTOR"
+              else if (msg ~ /ambiguous use/) category="AMBIGUOUS"
+              else if (msg ~ /extra argument|missing argument|incorrect argument label/) category="ARGUMENT"
+              key=loc " " category
+              if (!(key in seen) && printed<12) {
+                seen[key]=1; printed++
+                printf "ODT_OFFICE_BOUNDARY location=%s category=%s\n",loc,category
+              }
+            }
+            END { if (printed==0) print "ODT_OFFICE_BOUNDARY location=NONE category=UNCLASSIFIED" }
+            ' "$1"
+            LC_ALL=C awk '/error:/ {
+              msg=substr($0,index($0,"error:")+6)
+              vocabulary="a an and are as at be been before both but by can cannot command compile compiler compiling contains could definition did directory does duplicate emit empty end error executable exists expected explicit external failed failure file files find flag flags for found frontend from function has have illegal import in included includes incompatible input inputs invalid is it library libraries link linker linking location main map missing module modules multiple must name names no non not of only open option options or output outputs parse path private read requires reserved same search should source specified static supported swift target the this to too type unable undefined unexpected unknown unsupported used valid value version was were while with without write written identifier character characters twice once different executable modulemap process permission denied operation permitted argument arguments line number numbers syntax object objects symbol symbols reference references malformed available unavailable dependencies dependency language mode build building generated intermediate declare declaration top level top-level attribute actor isolation declarations package manifest visibility extension provided located given using format fatal redefinition"
+              split(vocabulary, allowed, / +/); for (k in allowed) safe[allowed[k]]=1
+              n=split(msg, words, /[[:space:]]+/); line=""; previous=""
+              for (i=1; i<=n && i<=80; i++) {
+                token=words[i]; if (token=="") continue
+                sub(/[.,:]$/,"",token)
+                nextToken=(token in safe ? token : "[redacted]")
+                if (nextToken=="[redacted]" && previous==nextToken) continue
+                needed=(line=="" ? nextToken : line " " nextToken)
+                if (length(needed)>160) break
+                line=needed; previous=nextToken
+              }
+              if (line=="") line="[redacted]"
+              printf "ODT_OFFICE_BOUNDARY error_vocab=%s\n",line
+              printed=1; exit
+            }
+            END { if (!printed) print "ODT_OFFICE_BOUNDARY error_vocab=NONE" }' "$1"
+          }
+          stage=ZIP_MODULE
+          rc=0
+          timeout 110s swiftc -swift-version 5 -module-cache-path /tmp/module-cache -parse-as-library -module-name ZIPFoundation -I /inputs/cz -Xcc -D_GNU_SOURCE=1 -emit-library -emit-module -emit-module-path /tmp/epub-modules/ZIPFoundation.swiftmodule /inputs/zip-src/*.swift -o /tmp/epub-modules/libZIPFoundation.so > /tmp/zip.log 2>&1 || rc=$?
+          if [ "$rc" -ne 0 ]; then diagnostics /tmp/zip.log; printf 'ODT_OFFICE_BOUNDARY compiler_exit=%s\n' "$rc"; exit "$rc"; fi
+          test -s /tmp/epub-modules/libZIPFoundation.so
+          test -s /tmp/epub-modules/ZIPFoundation.swiftmodule
+          printf 'ODT_OFFICE_BOUNDARY stage=ZIP_MODULE result=PASS\n'
+          stage=FULL_PARSER
+          rc=0
+          timeout 110s swiftc -swift-version 5 -parse-as-library -module-cache-path /tmp/module-cache -I /tmp/epub-modules -I /inputs/cz -Xcc -D_GNU_SOURCE=1 -L /tmp/epub-modules -lZIPFoundation -lz /inputs/fixture/*.swift -o /tmp/odt-fixture >/tmp/compile.log 2>&1 || rc=$?
+          if [ "$rc" -ne 0 ]; then diagnostics /tmp/compile.log; printf 'ODT_OFFICE_BOUNDARY compiler_exit=%s\n' "$rc"; exit "$rc"; fi
+          printf 'ODT_OFFICE_BOUNDARY stage=FULL_PARSER result=PASS\n'
+          stage=EXECUTE
+          rc=0
+          LD_LIBRARY_PATH=/tmp/epub-modules timeout 40s /tmp/odt-fixture >/tmp/odt.log 2>/tmp/odt.err || rc=$?
+          if [ "$rc" -ne 0 ]; then printf 'ODT_OFFICE_BOUNDARY fixture_exit=%s\n' "$rc"; exit "$rc"; fi
+          test ! -s /tmp/odt.err
+          printf 'ODT_OFFICE_PACKAGE_BOUNDARY_ONLY_OK 5\n' | cmp -s - /tmp/odt.log
+          printf 'ODT_OFFICE_PACKAGE_BOUNDARY_ONLY_OK 5\n'
+          printf 'ODT_OFFICE_BOUNDARY stage=EXECUTE result=PASS controls=5 scope=ACTUAL_HELD_ODT_OFFICE_PACKAGE_BOUNDARY_ONLY APPLE_NOT_RUN\n'
+          SWIFT
+          stage=SHA_AFTER
+          (cd inputs/fixture && sha256sum -c sha256sums) >fixture-sha-after.log 2>&1
+          printf 'ODT_OFFICE_BOUNDARY stage=SHA_AFTER result=PASS files=4\n'
