@@ -1,0 +1,214 @@
+name: Duo isolated NP1 stock narrated page position
+on:
+  push:
+    branches: [codex/duo-np1-narrated-position-independent]
+    paths: [.github/workflows/duo-isolated-np1-narrated-position.yml]
+permissions: {}
+concurrency:
+  group: duo-isolated-np1-narrated-position
+  cancel-in-progress: false
+jobs:
+  np1:
+    if: >-
+      github.repository == 'jinzhx2026/duo-cloud-ci' && github.event.repository.private == false &&
+      github.ref == 'refs/heads/codex/duo-np1-narrated-position-independent' && github.run_attempt == '1' &&
+      github.event.created == false && github.event.deleted == false && github.event.forced == false &&
+      github.event.before == '0c8ad985889edfef7a5e9fbc36c5da8a1d6c9c2d' && github.event.head_commit.message == 'Run isolated NP1 stock narrated page position'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Compile exact stock non-audio NarratedPage declaration; test validated synthetic timeline metadata
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          unset GH_TOKEN GITHUB_TOKEN || :
+          t=$(mktemp -d)
+          stage=PIN
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_NP1 stage=%s result=FAIL\n" "$stage"; fi; rm -rf -- "$t"; exit "$rc"' EXIT
+          cd "$t"
+          test "$(uname -m)" = x86_64
+          mkdir fixtures refs
+          base=https://raw.githubusercontent.com/jinzhx2026/duo-reader/1cede001a6f0767e31b81f4980e47b206ff31c60
+          fetch() {
+            local path=$1 size=$2 digest=$3 blob=$4
+            local name=${path##*/}
+            curl --fail --silent --show-error --proto '=https' --tlsv1.2 --max-time 25 "$base/$path" --output "refs/$name"
+            test "$(wc -c < "refs/$name")" = "$size"
+            printf '%s  %s\n' "$digest" "refs/$name" | sha256sum --check --status
+            test "$(git hash-object "refs/$name")" = "$blob"
+          }
+          fetch DuoReader/StudioPlayer.swift 6699 d7e60b73a80057e905f35845a0a2eb19c9b9d3abfeee80433d9d0d0af4db153f 5eaeca5a2ca0a55179a7035f705b8bafbb2b3f73
+          fetch DuoReader/ReadingLamp.swift 43656 7fd40985ed3d7077ba3e5e516c9c8b04387c734344ec81cf644471e23bd7add0 015de513341eae3f961145cc8839bcb8fd7eee27
+          python3 -I -B - <<'PY'
+          from pathlib import Path
+          from hashlib import sha256
+          def exact(name,first,last,digest):
+              lines=(Path('refs')/name).read_bytes().splitlines(keepends=True)
+              data=b''.join(lines[first-1:last])
+              assert sha256(data).hexdigest()==digest
+              return data
+          slice=exact('StudioPlayer.swift',11,22,'f64ddf956898e7a13e98c494e1ae26eb2eb7914990460c5ac65b0c24ee270423')
+          # Prefix/suffix are only Foundation import and original enclosing enum.
+          # No AVFoundation source, admission code, player, or fake audio shim.
+          wrapped=b'import Foundation\nenum StudioEdition {\n'+slice+b'}\n'
+          assert len(wrapped)==528 and sha256(wrapped).hexdigest()=='f37ef1fb587089ff9e55caa485a18d509f62d7d99fd96d64009dcfde6eed60fb'
+          (Path('fixtures')/'StudioSlice.swift').write_bytes(wrapped)
+          # Actual admission, playback callback and savedTime code pinned only.
+          exact('StudioPlayer.swift',42,59,'89a4286abe20f645b9acea74bf58df642cae1f8f260421f6998f526e034a48cf')
+          exact('ReadingLamp.swift',372,390,'b8b6b363d9b30235226fac7ff110cd0fa983834be2b18995d1b00345d93e01cc')
+          exact('StudioPlayer.swift',107,141,'718ca3e296f3391926e58eccbea68c7bd6125805c17bef70f2bbc4b36d58688e')
+          PY
+          test "$(git hash-object fixtures/StudioSlice.swift)" = df25c20d38c9627249b3cb2f6c66811ffbc210c9
+          cat > fixtures/main.swift <<'FIXTURE'
+          import Foundation
+          
+          // Exact stock NarratedPage declaration supplied separately. These metadata
+          // vectors satisfy the starts/line-count domain, not AVAudioPlayer admission.
+          // Data() is an inert empty placeholder: no recording or audio is decoded.
+          typealias Page = StudioEdition.NarratedPage
+          struct Checks {
+              var count = 0
+              mutating func expect(_ ok: @autoclosure () -> Bool, _ name: String) {
+                  guard ok() else { print("NP1_FAIL case=\(name)"); exit(1) }
+                  count += 1
+                  print("NP1_PASS case=\(name)")
+              }
+          }
+          func same(_ page: Page, _ fraction: Double, _ index: Int, _ amount: Double,
+                    tolerance: Double = 1e-12) -> Bool {
+              let actual = page.position(at: fraction)
+              return actual.0 == index && actual.1.isFinite && abs(actual.1 - amount) <= tolerance
+          }
+          func validMetadata(_ p: Page) -> Bool {
+              p.audio.isEmpty && !p.lines.isEmpty && p.starts.count == p.lines.count &&
+                  p.starts.first == 0 && p.starts.allSatisfy { $0.isFinite && $0 >= 0 && $0 < 1 } &&
+                  zip(p.starts, p.starts.dropFirst()).allSatisfy { $0.0 < $0.1 }
+          }
+          func reconstructedFraction(_ p: Page, _ pair: (Int, Double)) -> Double {
+              let lower = p.starts[pair.0]
+              let upper = pair.0 + 1 < p.starts.count ? p.starts[pair.0 + 1] : 1
+              return lower + (upper - lower) * pair.1
+          }
+          var checks = Checks()
+          let single = Page(lines: ["合成独句。"], audio: Data(), starts: [0])
+          let page = Page(lines: ["合成首句。", "合成重复句。", "合成中句。", "合成重复句。", "合成末句。"],
+                          audio: Data(), starts: [0, 0.125, 0.375, 0.625, 0.875])
+          let uneven = Page(lines: ["甲。","乙。","丙。","丁。"], audio: Data(), starts: [0, 0.003, 0.2, 0.97])
+          checks.expect([single, page, uneven].allSatisfy(validMetadata), "all-vectors-valid-timeline-metadata-no-audio")
+          checks.expect(same(single, 0, 0, 0), "single-start")
+          checks.expect(same(single, 0.5, 0, 0.5), "single-interior")
+          checks.expect(same(single, 1, 0, 1), "single-end")
+          checks.expect(same(page, 0, 0, 0), "first-clip-start")
+          checks.expect(same(page, 0.0625, 0, 0.5), "first-short-interval-midpoint")
+          checks.expect(same(page, 0.125, 1, 0), "exact-boundary-selects-second")
+          checks.expect(same(page, 0.25, 1, 0.5), "first-repeat-midpoint")
+          checks.expect(same(page, 0.375, 2, 0), "exact-boundary-selects-third")
+          checks.expect(same(page, 0.5, 2, 0.5), "third-midpoint")
+          checks.expect(same(page, 0.625, 3, 0), "exact-boundary-selects-fourth")
+          checks.expect(same(page, 0.75, 3, 0.5), "second-repeat-midpoint")
+          let firstRepeat = page.position(at: 0.25)
+          let secondRepeat = page.position(at: 0.75)
+          checks.expect(firstRepeat.0 == 1 && secondRepeat.0 == 3 &&
+                        page.lines[firstRepeat.0].utf8.elementsEqual(page.lines[secondRepeat.0].utf8),
+                        "equal-sentence-text-does-not-collapse-timeline-occurrences")
+          checks.expect(same(page, 0.875, 4, 0), "last-clip-start")
+          checks.expect(same(page, 0.9375, 4, 0.5), "last-clip-midpoint")
+          checks.expect(same(page, 1, 4, 1), "page-end-last-clip")
+          checks.expect(page.position(at: 1.0.nextDown).0 == 4, "last-clip-just-before-end")
+          let allExact = page.starts.dropFirst().enumerated().allSatisfy { i, boundary in
+              let pair = page.position(at: boundary)
+              return pair.0 == i + 1 && pair.1 == 0
+          }
+          checks.expect(allExact, "every-exact-boundary-switches-clip")
+          let allBefore = page.starts.dropFirst().enumerated().allSatisfy { i, boundary in
+              let pair = page.position(at: boundary.nextDown)
+              return pair.0 == i && pair.1.isFinite && pair.1 >= 0 && pair.1 <= 1
+          }
+          checks.expect(allBefore, "every-nextdown-still-previous-clip")
+          let allAfter = page.starts.dropFirst().enumerated().allSatisfy { i, boundary in
+              let pair = page.position(at: boundary.nextUp)
+              return pair.0 == i + 1 && pair.1.isFinite && pair.1 >= 0 && pair.1 <= 1
+          }
+          checks.expect(allAfter, "every-nextup-is-next-clip")
+          checks.expect(same(uneven, 0.0015, 0, 0.5), "uneven-very-short-first-interval")
+          checks.expect(same(uneven, 0.1015, 1, 0.5), "uneven-second-interval")
+          checks.expect(same(uneven, 0.585, 2, 0.5), "uneven-long-third-interval")
+          checks.expect(same(uneven, 0.985, 3, 0.5), "uneven-short-final-interval")
+          checks.expect(same(uneven, 1, 3, 1), "uneven-page-end")
+          var monotonic = true
+          var previous = page.position(at: 0)
+          var exactIntervals = true
+          var reconstructed = true
+          for k in 0...4096 {
+              let f = Double(k) / 4096
+              let current = page.position(at: f)
+              // Independent explicit integer tick intervals for the fixed vector.
+              let expectedIndex = k < 512 ? 0 : k < 1536 ? 1 : k < 2560 ? 2 : k < 3584 ? 3 : 4
+              if current.0 != expectedIndex || !current.1.isFinite || current.1 < 0 || current.1 > 1 {
+                  exactIntervals = false
+              }
+              if current.0 < previous.0 || (current.0 == previous.0 && current.1 < previous.1) { monotonic = false }
+              if abs(reconstructedFraction(page, current) - f) > 1e-12 { reconstructed = false }
+              previous = current
+          }
+          checks.expect(exactIntervals, "4097-ordered-ticks-independent-interval-oracle")
+          checks.expect(monotonic, "no-backward-clip-or-local-progress-in-forward-timeline")
+          checks.expect(reconstructed, "fraction-index-local-roundtrip")
+          checks.expect(abs(reconstructedFraction(page, firstRepeat) - 0.25) <= 1e-12 &&
+                        abs(reconstructedFraction(page, secondRepeat) - 0.75) <= 1e-12,
+                        "repeat-occurrence-fractions-remain-distinct")
+          let unevenBoundaries = uneven.starts.dropFirst().enumerated().allSatisfy { i, b in
+              uneven.position(at: b.nextDown).0 == i &&
+              uneven.position(at: b).0 == i + 1 &&
+              uneven.position(at: b.nextUp).0 == i + 1
+          }
+          checks.expect(unevenBoundaries, "uneven-floating-boundaries-no-clip-skip")
+          print("NP1_FIXTURE_PASS cases=\(checks.count) STOCK_NARRATED_PAGE_POSITION_ONLY APPLE_NOT_RUN")
+          FIXTURE
+          test "$(wc -c < fixtures/main.swift)" = 5734
+          printf '%s  %s\n' '6388f514b96686789e35ef0180cc4ae8599ff391da561198cda52060bb85708d' 'fixtures/main.swift' | sha256sum --check --status
+          test "$(git hash-object fixtures/main.swift)" = 2d8fd298db8d30dd6810960013ea1bf5f3362870
+          test "$(find fixtures -type f | wc -l)" = 2
+          printf 'DUO_NP1 stage=STOCK_PIN result=PASS full_pins=2 exact_slice=1 source_only_context=3 synthetic_metadata_only=YES\n'
+          stage=IMAGE
+          image=docker.io/library/swift@sha256:dea1cda968f50709f8a40d68efc84248c2402a12ec03bf2b0ca76cbafc939a39
+          timeout 160s docker pull -q "$image" >image.log 2>&1
+          stage=ISOLATED
+          timeout 260s docker run --rm -i --pull=never --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges --user "$(id -u):$(id -g)" \
+            --tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777,size=512m \
+            --mount "type=bind,src=$PWD/fixtures,dst=/fixtures,readonly" --workdir /fixtures \
+            -e HOME=/tmp -e XDG_CONFIG_HOME=/tmp -e CLANG_MODULE_CACHE_PATH=/tmp/module-cache "$image" /bin/bash -se <<'SWIFT'
+          set -euo pipefail
+          stage=VERSION
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "DUO_NP1 stage=%s result=FAIL\n" "$stage"; fi; exit "$rc"' EXIT
+          test "$(uname -m)" = x86_64
+          swiftc --version > /tmp/toolchain
+          grep -Eq 'Swift version 6\.4\.3([[:space:]]|$)' /tmp/toolchain
+          grep -Eq '^Target: x86_64-.*linux' /tmp/toolchain
+          printf 'DUO_NP1 stage=VERSION swift=6.4.3 platform=linux-x86_64 result=PASS\n'
+          stage=COMPILE
+          rc=0
+          timeout 110s swiftc -swift-version 5 -module-cache-path /tmp/module-cache StudioSlice.swift main.swift -o /tmp/np1-fixture >/tmp/compile.log 2>&1 || rc=$?
+          if [ "$rc" -ne 0 ]; then
+            grep -Eo '(StudioSlice|main)\.swift:[0-9]+:[0-9]+: (error|warning)' /tmp/compile.log | sort -u | head -12 || :
+            printf 'DUO_NP1 compile_exit=%s\n' "$rc"
+            exit "$rc"
+          fi
+          printf 'DUO_NP1 stage=COMPILE result=PASS\n'
+          stage=FIXTURE
+          rc=0
+          ulimit -c 0 || :
+          timeout 30s /tmp/np1-fixture > /tmp/output.log 2>&1 || rc=$?
+          if [ "$rc" -ne 0 ]; then
+            grep -E '^NP1_FAIL case=[A-Za-z0-9-]+$' /tmp/output.log | head -8 || :
+            printf 'DUO_NP1 fixture_exit=%s\n' "$rc"
+            exit "$rc"
+          fi
+          test "$(grep -c '^NP1_PASS case=' /tmp/output.log)" = 30
+          test "$(wc -l < /tmp/output.log)" = 31
+          test "$(tail -n1 /tmp/output.log)" = 'NP1_FIXTURE_PASS cases=30 STOCK_NARRATED_PAGE_POSITION_ONLY APPLE_NOT_RUN'
+          cat /tmp/output.log
+          printf 'DUO_NP1 stage=FIXTURE result=PASS scope=STOCK_NARRATED_PAGE_VALID_METADATA_POSITION_ONLY_NO_AUDIO APPLE_NOT_RUN\n'
+          SWIFT
