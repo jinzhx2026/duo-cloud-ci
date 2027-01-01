@@ -12,8 +12,8 @@ jobs:
       github.repository == 'jinzhx2026/duo-cloud-ci' && github.event.repository.private == false &&
       github.ref == 'refs/heads/codex/linux-shelf-directory-20270101' && github.run_attempt == '1' &&
       github.event.created == false && github.event.deleted == false && github.event.forced == false &&
-      github.event.before == '0c8ad985889edfef7a5e9fbc36c5da8a1d6c9c2d' &&
-      github.event.head_commit.message == 'Run isolated stock Linux shelf directory regression'
+      github.event.before == '2ef1cb57011e99620df95478af4f5cdc0b27ed56' &&
+      github.event.head_commit.message == 'Run isolated stock Linux shelf directory unreachable cache shim'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -84,6 +84,14 @@ jobs:
               init(hue: Double, saturation: Double, brightness: Double) {}
           }
           struct VolumeSnapshot {}
+          
+          // Linux-only compile compatibility for an excluded Apple UI/cache accessor.
+          // There is deliberately no path or IO fallback: any use is a test failure.
+          extension URL {
+              static var cachesDirectory: URL {
+                  fatalError("APPLE_CACHES_DIRECTORY_UNAVAILABLE_NOT_TESTED")
+              }
+          }
           
           @main struct StockShelfDirectoryFixtures {
               static var checks = 0
@@ -206,7 +214,7 @@ jobs:
           printf 'SHELF_CI stage=SWIFT_VERSION swift=6.4.3 platform=linux-x86_64 result=PASS\n'
           stage=COMPILE
           timeout 80s swiftc -swift-version 5 -parse-as-library CollectionCore.swift BookCore.swift CatalogLanguage.swift LibraryCatalog.swift LibraryTexts.swift Fixtures.swift -o /tmp/shelf-fixture
-          printf 'SHELF_CI stage=COMPILE result=PASS NONVISUAL_TYPE_SHIMS Color_VolumeSnapshot\n'
+          printf 'SHELF_CI stage=COMPILE result=PASS NONVISUAL_TYPE_SHIMS Color_VolumeSnapshot_URLCacheTrap\n'
           stage=FIXTURE
           timeout 25s /tmp/shelf-fixture
           SWIFT
