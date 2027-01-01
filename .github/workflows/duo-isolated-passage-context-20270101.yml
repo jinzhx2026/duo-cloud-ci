@@ -1,0 +1,183 @@
+name: Duo isolated Linux Swift passage context regression
+'on':
+  push:
+    branches:
+      - codex/linux-passage-context-20270101
+    paths:
+      - .github/workflows/duo-isolated-passage-context-20270101.yml
+permissions: {}
+jobs:
+  passage-context:
+    if: >
+      github.repository == 'jinzhx2026/duo-cloud-ci' && github.event.repository.private == false &&
+      github.ref == 'refs/heads/codex/linux-passage-context-20270101' && github.run_attempt == '1' &&
+      github.event.created == false && github.event.deleted == false && github.event.forced == false &&
+      github.event.before == 'c7e4ec75fbceb6fbd2763e2c5c7d78665eba7b56' &&
+      github.event.head_commit.message == 'Run isolated stock Linux passage context regression'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Verify exact public stock, compile and execute synthetic fixtures
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          unset GH_TOKEN GITHUB_TOKEN || :
+          stage=ENV_HOST
+          work=$(mktemp -d)
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "PASSAGE_CI stage=%s result=FAIL\n" "$stage"; fi; rm -rf -- "$work"; exit "$rc"' EXIT
+          cd "$work"
+          for tool in curl git sha256sum timeout docker uname; do command -v "$tool" >/dev/null; done
+          test "$(uname -m)" = x86_64
+          stage=PIN
+          root=https://raw.githubusercontent.com/jinzhx2026/duo-reader/1cede001a6f0767e31b81f4980e47b206ff31c60/DuoReader
+          for name in ReaderLayout ReadingWindow ReadingRecord; do
+            curl --proto '=https' --tlsv1.2 --fail --silent --show-error --connect-timeout 10 --max-time 25 "$root/$name.swift" -o "$name.swift"
+          done
+          sha256sum -c <<'PINS'
+          bbbb19ece7feccdeda32f6e30ef46f73dc7691626114ea06693daf724d857e54  ReaderLayout.swift
+          283af67148adc1935d3647b3dd2e8d05cf2cd2c711884a03e42c03f7d421a462  ReadingWindow.swift
+          40c79d5555da9e434909d1d8bac2b9c154ac77b8a302c0487e07d2e133402061  ReadingRecord.swift
+          PINS
+          test "$(git hash-object ReaderLayout.swift)" = 4672ad29ff316274d0978520928bb2db875239a4
+          test "$(git hash-object ReadingWindow.swift)" = df8464470469fd4fa812c326450d657ce5c6f25c
+          test "$(git hash-object ReadingRecord.swift)" = fd912b6e91bb853492c786a1d42407eb2593cd69
+          printf 'PASSAGE_CI stage=STOCK_PIN files=3 result=PASS\n'
+          cat > Fixtures.swift <<'FIXTURE'
+          import Foundation
+          
+          @main struct PassageContextStockFixtures {
+              static var checks = 0
+              static var failures = 0
+              static func expect(_ ok: @autoclosure () -> Bool, _ label: String) {
+                  checks += 1
+                  if !ok() {
+                      failures += 1
+                      if failures <= 40 { print("PASSAGE_FAIL check=\(checks) case=\(label)") }
+                  }
+              }
+              static func same(_ a: String, _ b: String) -> Bool {
+                  a.utf16.elementsEqual(b.utf16)
+              }
+              static func main() {
+                  // Explicit codepoint fixtures; verify each expected sequence is one
+                  // grapheme using this real Swift version, not a Python approximation.
+                  let clusters = [
+                      "A", "e\u{0301}", "\u{000D}\u{000A}",
+                      "\u{1F1E8}\u{1F1F3}", "\u{1F44D}\u{1F3FD}",
+                      "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}\u{200D}\u{1F466}",
+                      "\u{1100}\u{1161}", "\u{0915}\u{093F}", "終"
+                  ]
+                  for (i, c) in clusters.enumerated() {
+                      expect(c.count == 1, "fixture-grapheme-\(i)")
+                  }
+                  let literal = clusters.joined()
+                  let offsets = clusters.reduce(into: [0]) { acc, c in
+                      acc.append(acc.last! + c.utf16.count)
+                  }
+                  let actualOffsets = literal.indices.map { $0.utf16Offset(in: literal) } + [literal.utf16.count]
+                  expect(actualOffsets == offsets, "fixture-explicit-boundaries")
+                  // Every non-empty UTF-16 subrange across the mixed literal, not just
+                  // a few known examples. Reject every split grapheme and permit all
+                  // exact boundaries, preserving UTF-16 code units and original range.
+                  let exact = Set(offsets)
+                  let u = Array(literal.utf16)
+                  let prefix = "PREFIX:"
+                  for lower in 0..<u.count {
+                      for upper in (lower + 1)...u.count {
+                          let selection = NSRange(location: lower, length: upper - lower)
+                          let label = "range-\(lower)-\(upper)"
+                          let mark = PassageLocation(edition: "edition-A", chapter: "chapter-1",
+                                                     revision: "r1", text: literal, selection: selection)
+                          let valid = exact.contains(lower) && exact.contains(upper)
+                          expect((mark != nil) == valid, label + "-validity")
+                          if valid, let mark {
+                              expect(Array(mark.quote.utf16) == Array(u[lower..<upper]), label + "-exact-quote")
+                              expect(mark.resolve(edition: "edition-A", chapter: "chapter-1",
+                                                  revision: "r1", text: literal) == selection, label + "-same-revision")
+                              let shifted = NSRange(location: lower + prefix.utf16.count, length: selection.length)
+                              expect(mark.resolve(edition: "edition-A", chapter: "chapter-1",
+                                                  revision: "r2", text: prefix + literal) == shifted, label + "-changed-revision-relocation")
+                              expect(mark.resolve(edition: "edition-B", chapter: "chapter-1",
+                                                  revision: "r2", text: literal) == nil, label + "-edition-reject")
+                              expect(mark.resolve(edition: "edition-A", chapter: "chapter-2",
+                                                  revision: "r2", text: literal) == nil, label + "-chapter-reject")
+                          }
+                      }
+                  }
+                  for location in offsets {
+                      expect(PassageLocation(edition: "A", chapter: "B", revision: "C", text: literal,
+                                             selection: NSRange(location: location, length: 0)) == nil,
+                             "empty-range-\(location)")
+                  }
+                  // Context width and exact bytes over more than sixteen graphemes.
+                  // Same revision may recover the explicitly pinned occurrence even
+                  // when identical context exists elsewhere; changed revision cannot.
+                  let left = String(repeating: "左", count: 5) + String(repeating: "🧭", count: 16)
+                  let quote = "e\u{0301}🌊"
+                  let right = String(repeating: "右", count: 16) + "TAIL"
+                  let body = left + quote + right
+                  let selection = NSRange(location: left.utf16.count, length: quote.utf16.count)
+                  if let mark = PassageLocation(edition: "A", chapter: "B", revision: "r1", text: body, selection: selection) {
+                      expect(same(mark.before, String(repeating: "🧭", count: 16)), "context-before16")
+                      expect(same(mark.after, String(repeating: "右", count: 16)), "context-after16")
+                      expect(same(mark.quote, quote), "context-quote-exact")
+                      let duplicate = body + "|" + body
+                      expect(mark.resolve(edition: "A", chapter: "B", revision: "r1", text: duplicate) == selection,
+                             "same-revision-explicit-occurrence")
+                      expect(mark.resolve(edition: "A", chapter: "B", revision: "r2", text: duplicate) == nil,
+                             "changed-revision-duplicate")
+                      let prefix = "EXTRA:"
+                      let moved = prefix + body
+                      expect(mark.resolve(edition: "A", chapter: "B", revision: "r2", text: moved) ==
+                                 NSRange(location: selection.location + prefix.utf16.count, length: selection.length),
+                             "unique-context-moved")
+                      let alteredOutside = "NEW" + String(left.dropFirst(5)) + quote + right
+                      expect(mark.resolve(edition: "A", chapter: "B", revision: "r2", text: alteredOutside) ==
+                                 NSRange(location: 3 + String(left.dropFirst(5)).utf16.count, length: selection.length),
+                             "outside-context-change")
+                      let canonicallyEqual = left + "\u{00E9}🌊" + right
+                      expect(body == canonicallyEqual && !same(body, canonicallyEqual), "canonical-pair-fixture")
+                      expect(mark.resolve(edition: "A", chapter: "B", revision: "r2", text: canonicallyEqual) == nil,
+                             "canonical-not-byte-identical")
+                      let changedContext = left + quote + "異" + String(right.dropFirst())
+                      expect(mark.resolve(edition: "A", chapter: "B", revision: "r2", text: changedContext) == nil,
+                             "changed-context-reject")
+                      do {
+                          let restored = try JSONDecoder().decode(PassageLocation.self,
+                                                                 from: JSONEncoder().encode(mark))
+                          expect(restored == mark, "codable-round-trip")
+                          expect(restored.resolve(edition: "A", chapter: "B", revision: "r2", text: moved) ==
+                                     NSRange(location: selection.location + prefix.utf16.count, length: selection.length),
+                                 "codable-moved-context")
+                      } catch { expect(false, "codable-error") }
+                  } else { expect(false, "capture-valid-context") }
+                  print("PASSAGE_STOCK_LINUX_RESULT checks=\(checks) failures=\(failures) APPLE_NOT_RUN")
+                  if failures != 0 { exit(1) }
+              }
+          }
+          FIXTURE
+          stage=IMAGE_FETCH
+          image='docker.io/library/swift@sha256:dea1cda968f50709f8a40d68efc84248c2402a12ec03bf2b0ca76cbafc939a39'
+          timeout 110s docker pull "$image" > image.log 2>&1
+          printf 'PASSAGE_CI stage=IMAGE_FETCH result=PASS\n'
+          stage=ISOLATED_SWIFT
+          timeout 120s docker run --rm -i --pull=never --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges --user "$(id -u):$(id -g)" \
+            --tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777,size=512m \
+            --mount "type=bind,src=$PWD,dst=/fixtures,readonly" --workdir /fixtures \
+            -e HOME=/tmp -e CLANG_MODULE_CACHE_PATH=/tmp/module-cache "$image" /bin/bash -se <<'SWIFT'
+          set -euo pipefail
+          stage=SWIFT_VERSION
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "PASSAGE_CI container_stage=%s result=FAIL\n" "$stage"; fi; exit "$rc"' EXIT
+          test "$(uname -m)" = x86_64
+          swiftc --version
+          swiftc --version | grep -Eq 'Swift version 6\.4\.3([[:space:]]|$)'
+          swiftc --version | grep -Eq '^Target: x86_64-.*linux'
+          printf 'PASSAGE_CI stage=SWIFT_VERSION swift=6.4.3 platform=linux-x86_64 result=PASS\n'
+          stage=COMPILE
+          timeout 80s swiftc -swift-version 5 -parse-as-library ReaderLayout.swift ReadingWindow.swift ReadingRecord.swift Fixtures.swift -o /tmp/passage-fixture
+          printf 'PASSAGE_CI stage=COMPILE result=PASS\n'
+          stage=FIXTURE
+          timeout 25s /tmp/passage-fixture
+          SWIFT
